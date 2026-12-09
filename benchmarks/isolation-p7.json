@@ -1,0 +1,47 @@
+{
+  "scope": "five local synthetic 3-page drawings, 12000 vector lines/page; native API vs reusable isolated worker wall clock; first sample includes child startup; cached stat only, not HTTP or browser; OS cache uncontrolled",
+  "samples": [
+    {
+      "direct_prepare_ms": 130.50161099999968,
+      "isolated_prepare_ms": 945.0859889998355,
+      "direct_tile_ms": 27.206903000205784,
+      "isolated_tile_ms": 28.269927999645006,
+      "cached_stat_ms": 0.04735099992103642
+    },
+    {
+      "direct_prepare_ms": 93.47185000024183,
+      "isolated_prepare_ms": 102.8469020002376,
+      "direct_tile_ms": 22.198568000021623,
+      "isolated_tile_ms": 27.65519000013228,
+      "cached_stat_ms": 0.05764699972132803
+    },
+    {
+      "direct_prepare_ms": 91.16427799972371,
+      "isolated_prepare_ms": 106.34990700009439,
+      "direct_tile_ms": 20.361135999792168,
+      "isolated_tile_ms": 21.40863599970544,
+      "cached_stat_ms": 0.04494799986787257
+    },
+    {
+      "direct_prepare_ms": 96.46337300000596,
+      "isolated_prepare_ms": 93.182742999943,
+      "direct_tile_ms": 20.904695999888645,
+      "isolated_tile_ms": 22.170015000028798,
+      "cached_stat_ms": 0.05395099969973671
+    },
+    {
+      "direct_prepare_ms": 91.37704899967503,
+      "isolated_prepare_ms": 95.7383889999619,
+      "direct_tile_ms": 20.63158500004647,
+      "isolated_tile_ms": 21.65736199958701,
+      "cached_stat_ms": 0.051188000270485645
+    }
+  ],
+  "medians": {
+    "direct_prepare_ms": 93.472,
+    "isolated_prepare_ms": 102.847,
+    "direct_tile_ms": 20.905,
+    "isolated_tile_ms": 22.17,
+    "cached_stat_ms": 0.051
+  }
+}

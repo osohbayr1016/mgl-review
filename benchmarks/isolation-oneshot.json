@@ -1,0 +1,47 @@
+{
+  "scope": "five local synthetic 3-page drawings, 12000 vector lines/page; native API vs one-shot worker wall clock; cached stat only, not HTTP or browser; OS cache uncontrolled",
+  "samples": [
+    {
+      "direct_prepare_ms": 138.9176990001033,
+      "isolated_prepare_ms": 935.6356839998625,
+      "direct_tile_ms": 25.388541000211262,
+      "isolated_tile_ms": 781.9734130002871,
+      "cached_stat_ms": 0.07532400013587903
+    },
+    {
+      "direct_prepare_ms": 106.3814550002462,
+      "isolated_prepare_ms": 964.1920680001022,
+      "direct_tile_ms": 23.535916000128054,
+      "isolated_tile_ms": 703.4228259999509,
+      "cached_stat_ms": 0.07100699986040127
+    },
+    {
+      "direct_prepare_ms": 100.9071359999325,
+      "isolated_prepare_ms": 813.4376090001751,
+      "direct_tile_ms": 20.846478999828832,
+      "isolated_tile_ms": 726.2112270000216,
+      "cached_stat_ms": 0.07022599993433687
+    },
+    {
+      "direct_prepare_ms": 100.09000699983517,
+      "isolated_prepare_ms": 805.4674520003573,
+      "direct_tile_ms": 23.710631000085414,
+      "isolated_tile_ms": 738.0658380002387,
+      "cached_stat_ms": 0.07111700006134924
+    },
+    {
+      "direct_prepare_ms": 94.28985800013834,
+      "isolated_prepare_ms": 789.8354690000815,
+      "direct_tile_ms": 21.50348099985422,
+      "isolated_tile_ms": 782.9526850000548,
+      "cached_stat_ms": 0.07408200008285348
+    }
+  ],
+  "medians": {
+    "direct_prepare_ms": 100.907,
+    "isolated_prepare_ms": 813.438,
+    "direct_tile_ms": 23.536,
+    "isolated_tile_ms": 738.066,
+    "cached_stat_ms": 0.071
+  }
+}

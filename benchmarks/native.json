@@ -1,0 +1,110 @@
+{
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "file": "synthetic-vector.pdf",
+  "bytes": 396095,
+  "scale": 1,
+  "repeats": 5,
+  "scope": "native page 1; document reopened each sample; OS cache uncontrolled; no browser, upload, concurrency or end-to-end timings",
+  "engines": {
+    "pdfium": {
+      "median_total_ms": 77.93,
+      "samples": [
+        {
+          "open_ms": 60.35770700000853,
+          "render_ms": 66.75660199999811,
+          "total_ms": 127.11430900000664,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 10.454135999992786,
+          "render_ms": 67.60332499999322,
+          "total_ms": 78.057460999986,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 7.561554999995224,
+          "render_ms": 62.27056800000241,
+          "total_ms": 69.83212299999764,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 6.812172999985933,
+          "render_ms": 71.11968899999965,
+          "total_ms": 77.93186199998559,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 6.887686999988318,
+          "render_ms": 60.55932300000677,
+          "total_ms": 67.44700999999509,
+          "pixels": [
+            1684,
+            1191
+          ]
+        }
+      ]
+    },
+    "mupdf": {
+      "median_total_ms": 179.72,
+      "samples": [
+        {
+          "open_ms": 3.843508999977985,
+          "render_ms": 187.1520020000048,
+          "total_ms": 190.9955109999828,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 0.4064640000080999,
+          "render_ms": 212.3159699999917,
+          "total_ms": 212.7224339999998,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 0.44647400000030757,
+          "render_ms": 179.26986900002362,
+          "total_ms": 179.71634300002393,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 0.3785419999928763,
+          "render_ms": 152.360630000004,
+          "total_ms": 152.73917199999687,
+          "pixels": [
+            1684,
+            1191
+          ]
+        },
+        {
+          "open_ms": 0.615830000015194,
+          "render_ms": 163.67311299998732,
+          "total_ms": 164.28894300000252,
+          "pixels": [
+            1684,
+            1191
+          ]
+        }
+      ]
+    }
+  }
+}

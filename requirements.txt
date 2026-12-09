@@ -1,0 +1,3 @@
+-r requirements-runtime.txt
+# Benchmark-only: do not distribute without reviewing its license.
+PyMuPDF>=1.24,<2

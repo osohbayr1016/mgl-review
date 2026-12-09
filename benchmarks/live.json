@@ -1,0 +1,31 @@
+{
+  "scope": "single process, loopback, synthetic one-page drawing; distinct authenticated clients; HTTP assignment request start to WebSocket change-journal message; excludes browser reconciliation/rendering, ERP, WAN, presence traffic and production Cloudflare",
+  "clients": 100,
+  "rounds": 5,
+  "deliveries": 500,
+  "median_ms": 77.25,
+  "p95_ms": 108.27,
+  "max_ms": 112.33,
+  "round_results": [
+    {
+      "median_ms": 82.32,
+      "max_ms": 112.33
+    },
+    {
+      "median_ms": 78.8,
+      "max_ms": 105.18
+    },
+    {
+      "median_ms": 78.45,
+      "max_ms": 102.9
+    },
+    {
+      "median_ms": 76.39,
+      "max_ms": 110.55
+    },
+    {
+      "median_ms": 72.73,
+      "max_ms": 103.69
+    }
+  ]
+}

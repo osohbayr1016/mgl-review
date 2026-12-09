@@ -1,0 +1,59 @@
+{
+  "scope": "local ASGI TestClient, warm SQLite and OS caches, synthetic one-page drawing, 3 comments per issue, HTTP response + JSON decode, no WAN/browser/ERP",
+  "issues": 500,
+  "repeats": 20,
+  "results": {
+    "full": {
+      "median_ms": 52.56,
+      "response_bytes": 794891,
+      "samples_ms": [
+        58.475,
+        51.455,
+        52.401,
+        53.065,
+        57.088,
+        50.492,
+        50.396,
+        51.638,
+        52.676,
+        51.357,
+        50.932,
+        126.288,
+        55.211,
+        51.623,
+        56.468,
+        53.379,
+        52.746,
+        52.443,
+        53.712,
+        51.893
+      ]
+    },
+    "delta": {
+      "median_ms": 2.749,
+      "response_bytes": 1591,
+      "samples_ms": [
+        3.24,
+        2.383,
+        3.296,
+        2.651,
+        2.88,
+        2.518,
+        3.505,
+        2.527,
+        3.032,
+        2.254,
+        3.782,
+        2.511,
+        2.874,
+        2.115,
+        2.997,
+        2.491,
+        3.038,
+        2.444,
+        2.848,
+        2.371
+      ]
+    }
+  }
+}

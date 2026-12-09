@@ -1,0 +1,49 @@
+{
+  "scope": "synthetic 12,000-vector-line page; all adjacent scale-1 tiles, process-local native render+PNG encode+disk, no upload/network/browser. Cold decoded cache for each group; OS cache uncontrolled.",
+  "repeats": 5,
+  "tiles_per_group": 12,
+  "median": {
+    "old_first_ms": 36.453633,
+    "old_group_ms": 343.723794,
+    "new_first_ms": 43.271527,
+    "new_group_ms": 299.361086,
+    "pixel_fraction_delta_gt15": 0.000142
+  },
+  "samples": [
+    {
+      "old_first_ms": 45.06746400011252,
+      "old_group_ms": 355.8945740001036,
+      "new_first_ms": 46.324769999955606,
+      "new_group_ms": 368.3661749996645,
+      "pixel_fraction_delta_gt15": 0.00014160040366086903
+    },
+    {
+      "new_first_ms": 46.145709000029456,
+      "new_group_ms": 299.36108599986255,
+      "old_first_ms": 39.54626399990957,
+      "old_group_ms": 354.3734109998695,
+      "pixel_fraction_delta_gt15": 0.00014160040366086903
+    },
+    {
+      "old_first_ms": 35.6595240000388,
+      "old_group_ms": 325.2449320002597,
+      "new_first_ms": 36.70037600022624,
+      "new_group_ms": 296.3577139998961,
+      "pixel_fraction_delta_gt15": 0.00014160040366086903
+    },
+    {
+      "new_first_ms": 43.27152699988801,
+      "new_group_ms": 294.32570799963287,
+      "old_first_ms": 36.45363299983728,
+      "old_group_ms": 343.72379399974307,
+      "pixel_fraction_delta_gt15": 0.00014160040366086903
+    },
+    {
+      "old_first_ms": 36.2093140001889,
+      "old_group_ms": 324.9487269999918,
+      "new_first_ms": 38.413954000134254,
+      "new_group_ms": 319.4464510002035,
+      "pixel_fraction_delta_gt15": 0.00014160040366086903
+    }
+  ]
+}

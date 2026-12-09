@@ -1,0 +1,57 @@
+{
+  "scope": "synthetic vector PDF, 12000 lines/page; process-local preprocessing and tile cache; OS cache uncontrolled; excludes upload, network and browser; lazy mode defers work, not total document render speed",
+  "pages": 3,
+  "source_bytes": 396095,
+  "repeats": 3,
+  "baseline": "previous checkpoint eager",
+  "median_ms": {
+    "eager_ms": 3908.03,
+    "lazy_ms": 101.84,
+    "first_detail_ms": 37.97,
+    "cached_detail_ms": 0.13
+  },
+  "samples": [
+    {
+      "eager_ms": 3704.25,
+      "eager_assets": {
+        "png_count": 156,
+        "png_bytes": 27641412
+      },
+      "lazy_ms": 112.9,
+      "lazy_assets": {
+        "png_count": 1,
+        "png_bytes": 146323
+      },
+      "first_detail_ms": 42.98,
+      "cached_detail_ms": 0.13
+    },
+    {
+      "lazy_ms": 101.84,
+      "lazy_assets": {
+        "png_count": 1,
+        "png_bytes": 146323
+      },
+      "first_detail_ms": 37.7,
+      "cached_detail_ms": 0.12,
+      "eager_ms": 3966.38,
+      "eager_assets": {
+        "png_count": 156,
+        "png_bytes": 27641412
+      }
+    },
+    {
+      "eager_ms": 3908.03,
+      "eager_assets": {
+        "png_count": 156,
+        "png_bytes": 27641412
+      },
+      "lazy_ms": 95.81,
+      "lazy_assets": {
+        "png_count": 1,
+        "png_bytes": 146323
+      },
+      "first_detail_ms": 37.97,
+      "cached_detail_ms": 0.47
+    }
+  ]
+}

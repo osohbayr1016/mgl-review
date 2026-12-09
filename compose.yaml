@@ -1,0 +1,25 @@
+# Loopback-only staging. Never expose local account-token authentication publicly.
+services:
+  review:
+    build: .
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    mem_limit: 4g
+    cpus: 4
+    pids_limit: 128
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      MGL_REVIEW_ACCOUNTS: /config/accounts.json
+      MGL_REVIEW_DATA: /data
+      MGL_REVIEW_STORAGE_BYTES: "21474836480"
+      MGL_REVIEW_USER_STORAGE_BYTES: "5368709120"
+    volumes:
+      - review_data:/data
+      - ${MGL_REVIEW_ACCOUNTS_HOST:?Set the absolute private account file path}:/config/accounts.json:ro
+volumes:
+  review_data:

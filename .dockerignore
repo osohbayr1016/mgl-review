@@ -1,0 +1,17 @@
+.git
+.github
+**/__pycache__
+.venv
+local-data
+accounts.local.json
+.env*
+*.pdf
+*.zip
+benchmarks
+tests
+web/assets
+
+*.gpg
+*.asc
+*.key
+*.pem
