@@ -6,19 +6,24 @@ import sys
 
 
 def execute(job):
+    from engine.drawing_qa import EncryptedPDF, InvalidPDF, analyze, open_pdf
+
     try:
         op, args = job['op'], job['args']
         if op == 'export':
             from engine.export import export_pdf
             export_pdf(*args)
             result = None
+        elif op == 'drawing_qa':
+            result = analyze(*args)
         else:
-            import pypdfium2 as pdfium
-            from engine.tiles import prepare, tile_path, preview_path
+            from engine.tiles import MAX_PAGE_COUNT, prepare, tile_path, preview_path
             if op == 'prepare':
                 source, output = args
-                with pdfium.PdfDocument(source) as doc:
+                with open_pdf(source) as doc:
                     count = len(doc)
+                if not 1 <= count <= MAX_PAGE_COUNT:
+                    return {'ok': False, 'kind': 'page_limit'}
                 prepare(source, output, count, lazy=True)
                 result = count
             elif op == 'tile':
@@ -28,6 +33,10 @@ def execute(job):
             else:
                 raise ValueError('Unknown operation')
         return {'ok': True, 'result': result}
+    except EncryptedPDF:
+        return {'ok': False, 'kind': 'encrypted_pdf'}
+    except InvalidPDF:
+        return {'ok': False, 'kind': 'invalid_pdf'}
     except KeyError:
         return {'ok': False, 'kind': 'missing'}
     except Exception:

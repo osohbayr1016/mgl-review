@@ -2,7 +2,8 @@
 import json, os, secrets, shutil, re, tempfile
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException, Depends, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from typing import Literal
 from urllib.parse import urlencode, urlsplit
 from .erp import ERPBridge, Sessions, Identity, BridgeError
 from .live import LiveHub, changes
@@ -15,6 +16,7 @@ from contextlib import asynccontextmanager
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .service import ReviewService, uid, now
+from .drawing_qa import DrawingQA, compare_reports, csv_report, pdf_markups
 from .workflow import Conflict
 
 LOG=logging.getLogger("mgl_review")
@@ -46,17 +48,27 @@ class Transition(BaseModel):
 class Comment(BaseModel):
     text: str = Field(min_length=1,max_length=4000)
 
+class QADecision(BaseModel):
+    version: int = Field(strict=True, ge=0)
+    status: Literal['accepted', 'rejected']
+    comment: str = Field(default='', max_length=1000)
+
 def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,storage_limit=20*1024**3,user_storage_limit=5*1024**3,renderer=None,local_hosts_only=False):
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True,mode=0o700);dbpath=root/'review.sqlite'
     initial=ReviewService(dbpath);initial.close()
     if bridge is None and (not accounts or any(not isinstance(a.get('token'),str) or not 16<=len(a['token'])<=512 or a.get('role') not in ('reviewer','employee') for a in accounts.values()) or len({a['token'] for a in accounts.values()})!=len(accounts)):raise ValueError('Configure unique strong local account tokens and roles')
     if bridge and (accounts or not erp_launch or not public_origin or any(urlsplit(u).scheme!='https' or not urlsplit(u).netloc for u in (erp_launch,public_origin))):raise ValueError('ERP mode requires HTTPS launch/origin and no local accounts')
     sessions=Sessions(dbpath);hub=LiveHub();renderer=renderer or Renderer();budget=StorageBudget(root,storage_limit);user_budget=UserStorageBudget(dbpath,user_storage_limit);login_limit=LoginLimit()
+    drawing_qa = DrawingQA(renderer, budget)
     app_start=time.monotonic()
     @asynccontextmanager
     async def lifespan(app):
         try:yield
-        finally:await run_in_threadpool(renderer.close)
+        finally:
+            try:
+                await run_in_threadpool(drawing_qa.close)
+            finally:
+                await run_in_threadpool(renderer.close)
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
     if public_origin:app.add_middleware(TrustedHostMiddleware,allowed_hosts=[urlsplit(public_origin).hostname])
     elif local_hosts_only:app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
@@ -98,6 +110,8 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         with __import__('contextlib').closing(ReviewService(dbpath,initialize=False)) as s:return fn(s)
     @app.get('/')
     def home():return FileResponse(WEB/'workspace.html')
+    @app.get('/drawing-qa')
+    def qa_page():return FileResponse(WEB/'drawing-qa.html')
     @app.get('/healthz')
     def health():
         try:with_store(lambda s:s.db.execute('SELECT 1').fetchone())
@@ -255,21 +269,70 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         if not path.is_file():
             with budget.reserve(8*1024**2):renderer.run('preview',r['original'],r['manifest'],page,size)
         return FileResponse(path,media_type='image/png')
+    def export_file(revision, issues, filename):
+        path=None
+        with budget.reserve(256*1024**2):
+            try:
+                with tempfile.NamedTemporaryFile(dir=root,suffix='.pdf',delete=False) as f:path=Path(f.name)
+                renderer.run('export',revision['original'],path,issues)
+                return FileResponse(path,media_type='application/pdf',filename=filename,background=BackgroundTask(path.unlink,missing_ok=True))
+            except BaseException:
+                if path:path.unlink(missing_ok=True)
+                raise
     @app.get('/api/revisions/{rev}/export')
     def export(rev,a=Depends(actor)):
         def lookup(s):
             r=s.revision(rev,a)
             return r,[i for i in s.issues(r['doc'],a) if i['revision_id']==rev]
         r,issues=with_store(lookup)
-        path=None
-        with budget.reserve(256*1024**2):
-            try:
-                with tempfile.NamedTemporaryFile(dir=root,suffix='.pdf',delete=False) as f:path=Path(f.name)
-                renderer.run('export',r['original'],path,issues)
-                return FileResponse(path,media_type='application/pdf',filename='review-markups.pdf',background=BackgroundTask(path.unlink,missing_ok=True))
-            except BaseException:
-                if path:path.unlink(missing_ok=True)
-                raise
+        return export_file(r, issues, 'review-markups.pdf')
+
+    def qa_revision(rev, actor, write=False):
+        item = with_store(lambda s: s.revision(rev, actor))
+        if write and actor.profile['role'] != 'reviewer':
+            raise PermissionError('Reviewer required')
+        return item
+
+    def qa_ready(revision):
+        state = drawing_qa.read(revision)
+        if state['status'] != 'ready':
+            raise Conflict('Drawing QA report is not ready')
+        return state
+
+    @app.post('/api/revisions/{rev}/qa')
+    def qa_start(rev, a=Depends(actor)):
+        state = drawing_qa.start(qa_revision(rev, a, write=True))
+        return JSONResponse(state, status_code=200 if state['status'] == 'ready' else 202)
+
+    @app.get('/api/revisions/{rev}/qa')
+    def qa_status(rev, a=Depends(actor)):
+        return drawing_qa.read(qa_revision(rev, a))
+
+    @app.delete('/api/revisions/{rev}/qa')
+    def qa_cancel(rev, a=Depends(actor)):
+        return drawing_qa.cancel(qa_revision(rev, a, write=True))
+
+    @app.put('/api/revisions/{rev}/qa/findings/{finding}')
+    def qa_decision(rev, finding, body: QADecision, a=Depends(actor)):
+        return drawing_qa.decide(qa_revision(rev, a, write=True), finding, a, body)
+
+    @app.get('/api/revisions/{rev}/qa/compare')
+    def qa_compare(rev, previous: str, a=Depends(actor)):
+        current, earlier = qa_revision(rev, a), qa_revision(previous, a)
+        if current['doc'] != earlier['doc']:
+            raise PermissionError('Drawing QA comparison requires revisions of the same document')
+        if current['id'] == earlier['id']:
+            raise ValueError('Choose two different revisions')
+        return compare_reports(qa_ready(earlier)['report'], qa_ready(current)['report'])
+
+    @app.get('/api/revisions/{rev}/qa/export')
+    def qa_export(rev, format: Literal['csv', 'pdf'], a=Depends(actor)):
+        item = qa_revision(rev, a)
+        state = qa_ready(item)
+        if format == 'csv':
+            return Response(csv_report(state), media_type='text/csv',
+                            headers={'Content-Disposition': 'attachment; filename="drawing-qa.csv"'})
+        return export_file(item, list(pdf_markups(state)), 'drawing-qa.pdf')
     @app.get('/api/revisions/{rev}/original')
     def original(rev,a=Depends(actor)):
         r=with_store(lambda s:s.revision(rev,a));return FileResponse(r['original'],media_type='application/pdf',filename='drawing.pdf',content_disposition_type='attachment')
@@ -312,7 +375,8 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         await hub.serve(ws,doc,resolve,with_store)
     @app.get("/static/{name}")
     def static(name):
-        if name not in {"workspace.js","workspace.css","geometry.mjs","live.mjs"}:raise HTTPException(404)
+        if name not in {"workspace.js","workspace.css","geometry.mjs","live.mjs",
+                        "drawing-qa.mjs","drawing-qa.css"}:raise HTTPException(404)
         return FileResponse(WEB/name)
     return app
 

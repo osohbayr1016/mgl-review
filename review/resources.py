@@ -15,6 +15,11 @@ from pathlib import Path
 from contextlib import contextmanager, closing
 
 LOG = logging.getLogger('mgl_review')
+PDF_ERRORS = {
+    'encrypted_pdf': 'Encrypted PDFs are unsupported',
+    'invalid_pdf': 'Malformed or unreadable PDF',
+    'page_limit': 'PDF page count outside processing budget',
+}
 
 
 class Busy(Exception):
@@ -112,7 +117,7 @@ class Renderer:
             result=self._execute(op,args)
             if not result['ok']:
                 if result.get('kind')=='missing':raise KeyError('Drawing asset unavailable')
-                raise ValueError('PDF task failed or exceeded resource limits')
+                raise ValueError(PDF_ERRORS.get(result.get('kind'), 'PDF task failed or exceeded resource limits'))
             with self.lock:self.stats['completed']+=1
             return result['result']
         except Exception:

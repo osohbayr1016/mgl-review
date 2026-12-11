@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Зургийн чанарын шалгалт · MGL Review</title>
+  <link rel="stylesheet" href="/static/drawing-qa.css">
+</head>
+<body>
+  <header><a href="/">MGL Review</a><h1>Зургийн чанарын шалгалт</h1></header>
+  <main>
+    <p id="message" role="status"></p>
+    <section id="controls" hidden aria-label="Зураг ба хувилбар">
+      <label>Зураг <select id="document"></select></label>
+      <label>Хувилбар <select id="revision"></select></label>
+      <button id="run" type="button" hidden>Шалгах</button>
+      <button id="cancel" type="button" hidden>Цуцлах</button>
+    </section>
+    <section id="report" hidden>
+      <p id="coverage"></p>
+      <div class="actions">
+        <label>Зэрэглэл <select id="severity">
+          <option value="">Бүгд</option><option value="error">Алдаа</option>
+          <option value="warning">Анхааруулга</option>
+        </select></label>
+        <a id="pdf">Тэмдэглэгээтэй PDF</a>
+        <a id="csv">Excel-д нээх CSV</a>
+      </div>
+      <div class="actions" id="comparison" hidden>
+        <label>Өмнөх хувилбар <select id="previous"></select></label>
+        <button type="button" id="compare">Харьцуулах</button>
+      </div>
+      <ul id="differences" aria-live="polite"></ul>
+      <div class="workspace">
+        <ul id="findings" aria-label="Шалгалтын үр дүн"></ul>
+        <section id="detail" hidden aria-label="Сонгосон тэмдэглэгээ">
+          <h2 id="location"></h2>
+          <p id="evidence"></p>
+          <div class="drawing" id="drawing" hidden>
+            <img id="preview" alt="Зургийн хуудас">
+            <span id="region" aria-hidden="true"></span>
+          </div>
+          <p id="decision" aria-live="polite"></p>
+          <form id="review" hidden>
+            <label>Тайлбар <textarea id="comment" maxlength="1000" rows="2"></textarea></label>
+            <button value="accepted">Зөвшөөрөх</button>
+            <button value="rejected">Хэрэгсэхгүй болгох</button>
+          </form>
+        </section>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/static/drawing-qa.mjs"></script>
+</body>
+</html>
