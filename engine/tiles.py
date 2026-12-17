@@ -3,6 +3,8 @@ import argparse, hashlib, json, math, os, tempfile
 from collections import OrderedDict
 from pathlib import Path
 import pypdfium2 as pdfium
+from pypdf import PdfReader
+from engine.sheet_names import sheet_name
 
 TILE = 512
 SCALES = (.25, .5, 1, 2)
@@ -165,6 +167,16 @@ def prepare(source, output, pages=3, *, lazy=False):
                     levels.append(dict(id=i,scale=s,width=W,height=H,cols=cols,rows=rows))
                 specs.append(dict(page=n+1,width=w,height=h,levels=levels))
             finally: page.close()
+        # PDFium returns raw page coordinates. Keep the tile grid intact and
+        # give measurement tools the physical size of a single coordinate.
+        with source.open('rb') as stream:
+            reader=PdfReader(stream)
+            for spec in specs:
+                unit=float(reader.pages[spec['page']-1].user_unit)
+                if not math.isfinite(unit) or not 0 < unit <= 75000:
+                    raise ValueError('Invalid PDF user unit')
+                if unit != 1:
+                    spec['user_unit']=unit
         if lazy and specs[0]['levels'][0]['cols'] * specs[0]['levels'][0]['rows'] > MAX_INITIAL_TILES: raise ValueError('Initial preview exceeds tile budget')
         if not lazy and total>MAX_TILES: raise ValueError(f'Tile budget exceeded: {total}')
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -177,6 +189,7 @@ def prepare(source, output, pages=3, *, lazy=False):
                         write_level(page,level,stage/str(spec['page'])/str(level['id']))
                 finally: page.close()
             text_index=[]; remaining=MAX_TEXT_CHARS
+            sheet_names={}
             for spec in specs:
                 page=doc[spec['page']-1]
                 try:
@@ -184,12 +197,16 @@ def prepare(source, output, pages=3, *, lazy=False):
                     try:
                         count=tp.count_chars()
                         take=min(count,100000,remaining)
+                        if take == count and (name := sheet_name(page, tp)):
+                            sheet_names[str(spec['page'])]=name
                         text_index.append(dict(page=spec['page'],text=tp.get_text_range(0,take) if take else '',truncated=count>take))
                         remaining-=take
                     finally:tp.close()
                 finally:page.close()
             (stage/'text.json').write_text(json.dumps(text_index,ensure_ascii=True))
             manifest=dict(version=1,lazy_tiles=lazy,source_sha256=digest,tile_size=TILE,total_pages=len(doc),pages=specs)
+            if sheet_names:
+                manifest['sheet_names']=sheet_names
             (stage/'manifest.json').write_text(json.dumps(manifest,indent=2))
             if sha256(source)!=digest: raise RuntimeError('Source changed during processing')
             os.rename(stage,output)

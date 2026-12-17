@@ -1,0 +1,22 @@
+{
+  "name": "mgl-review",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-09",
+  "env": {
+    "production": {
+      "vars": { "PRODUCTION_HOST": "mgl-review.pages.dev", "AUTH_MODE": "erp" },
+      "services": [
+        { "binding": "ERP_AUTH", "service": "mgl-progress-api", "entrypoint": "ReviewAuth" },
+        { "binding": "NATIVE_RENDER", "service": "mgl-review-native-render" }
+      ],
+      "durable_objects": { "bindings": [{ "name": "REVIEW_ROOMS", "class_name": "ReviewRoom", "script_name": "mgl-review-team" }] },
+      "d1_databases": [{
+        "binding": "DB",
+        "database_name": "mgl-review-db",
+        "database_id": "3c9d7714-9c34-4c0f-8001-ecb089a5f63f",
+        "migrations_dir": "./migrations"
+      }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "mgl-review-files" }]
+    }
+  }
+}

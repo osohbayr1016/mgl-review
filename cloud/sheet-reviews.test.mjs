@@ -1,0 +1,76 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './worker.mjs';
+import { fixture, doc, revision, issue } from './layer-fixture.mjs';
+
+const path = 'revisions/'+revision+'/reviews';
+test('sheet reviews retain actor history, reject stale verdicts and never approve corrections', async t => {
+  const {request,sqlite} = await fixture(worker);
+  t.after(()=>sqlite.close());
+  const get = async (route, actor='peer') => {
+    const response = await request(route,actor);
+    assert.equal(response.status,200,route);
+    return response.json();
+  };
+  const put = (actor,status,version,page=1,note='') => request(path,actor,'PUT',
+    {page,status,version,note,actor:'other',name:'Forged',changed:'forged'});
+  assert.equal((await request(path,'other')).status,404);
+  assert.equal((await put('other','reviewing',0)).status,404);
+  assert.equal((await put('peer','reviewing',0,2)).status,400);
+  assert.equal((await put('peer','approved',0)).status,400);
+  assert.equal((await put('peer','clear',0)).status,409);
+  assert.deepEqual(await get(path),[]);
+  const seq = (await get('documents'))[0].version;
+  assert.equal((await get('documents'))[0].pdf_version,1);
+  const first = await (await put('peer','reviewing',0)).json();
+  assert.equal(first.actor,'peer');
+  assert.equal(first.name,'peer');
+  assert.ok(Date.parse(first.changed));
+  assert.equal((await get('documents'))[0].review.reviewing,1);
+  assert.deepEqual(await get('reviewers'),[]);
+  assert.equal((await put('peer','reviewing',1)).status,409);
+  assert.equal((await put('owner','clear',1)).status,409);
+  assert.equal((await put('owner','reviewing',1)).status,200);
+  assert.equal((await put('peer','clear',1)).status,409);
+  assert.equal((await put('owner','issues',2,1,' x '.repeat(400))).status,400);
+  assert.equal((await put('owner','issues',2,1,'  Өндөр шалгах  ')).status,200);
+  assert.equal((await get('documents'))[0].review.issues,1);
+  assert.equal((await put('peer','reviewing',3)).status,200);
+  assert.equal((await put('peer','issues',4,1,'Тэнхлэг')).status,200);
+  assert.equal((await put('peer','reviewing',5)).status,200);
+  assert.equal((await put('peer','clear',6,1,'Зөв')).status,200);
+  assert.deepEqual((await get(path+'?page=1')).map(s=>s.version),[7,6,5,4,3,2,1]);
+  assert.equal((await get(path+'?page=1&before=4'))[0].note,'Өндөр шалгах');
+  assert.deepEqual((await get(path)).map(s=>s.note),['Зөв']);
+  assert.deepEqual((await get('documents'))[0].review,{total:1,clear:1,reviewing:0,issues:0});
+  assert.deepEqual((await get('reviewers?revision='+revision)).map(s=>[s.actor,s.completed,s.clear,s.issues]),
+    [['peer',1,1,0],['owner',1,0,1]]);
+  assert.deepEqual(await get('reviewers','other'),[]);
+  const changes = 'documents/'+doc+'/changes?after='+seq;
+  assert.deepEqual((await get(changes)).events,[]);
+  assert.equal((await get(changes+'&reviews=1')).events.filter(e=>e.kind==='sheet_review'&&e.ref===revision).length,7);
+  assert.equal((await get('issues/'+issue)).status,'open');
+  assert.equal((await get('documents'))[0].pdf_version,1);
+  // Tied timestamps and descending random IDs must not reorder publications.
+  const newId = '1'.repeat(32);
+  sqlite.exec(`INSERT INTO assets VALUES('next.pdf','owner',1024,1,'2026-12-14');
+    INSERT INTO revisions SELECT '${newId}','${doc}','owner','next.pdf','hash',2,created FROM revisions WHERE id='${revision}'`);
+  assert.equal((await get('documents'))[0].pdf_version,2);
+  const workspace = await get('documents/'+doc+'/workspace');
+  assert.equal(workspace.revision,newId);
+  assert.equal(workspace.manifest.total_pages,2);
+  assert.deepEqual(workspace.manifest.prepared_pages,[]);
+  assert.deepEqual(workspace.revisions.map(r=>[r.id,r.pdf_version]),[[newId,2],[revision,1]]);
+  assert.deepEqual(await get('documents/'+doc+'/revisions'),workspace.revisions);
+  const original = await get('documents/'+doc+'/workspace?revision='+revision);
+  assert.equal(original.revision,revision);
+  assert.equal(original.manifest.prepared_pages.length,1);
+  assert.deepEqual((await get('documents'))[0].review,{total:2,clear:0,reviewing:0,issues:0});
+  assert.deepEqual(await get('revisions/'+newId+'/reviews'),[]);
+  assert.deepEqual(await get('reviewers?revision='+newId),[]);
+  assert.equal((await get('reviewers')).length,2);
+  const version = (await get('documents'))[0].version;
+  assert.equal((await request('documents/'+doc,'owner','DELETE',{version})).status,200);
+  assert.deepEqual(await get('reviewers'),[]);
+  assert.equal((await request(path,'peer')).status,404);
+});

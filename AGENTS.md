@@ -1,9 +1,13 @@
 # MGL Review — agent and developer instructions
 
-**Last checkpoint:** 2026-12-08, Refined Quality Build. Read this file, PROJECT_SPEC.md, ROADMAP.md, ARCHITECTURE.md and BENCHMARK.md before editing. ERP_BRIDGE.md describes a deferred integration contract. The project is a working standalone local pilot, not a deployed production release.
+Read this file, PROJECT_SPEC.md, ROADMAP.md, ARCHITECTURE.md and BENCHMARK.md before editing. DEPLOYMENT.md documents the Cloudflare Pages production pilot and the separate local FastAPI pilot. ERP_BRIDGE.md documents the ERP integration.
+
+## Production releases
+
+An implementation request authorizes a scoped production deployment to the existing Cloudflare Pages pilot unless the owner asks to hold the release. Verify the scoped changes, follow DEPLOYMENT.md, and check the deployed version with the production smoke test. Report the outcome and any release blocker.
 
 ## Goal and principles
-Build an independent, commercially viable engineering PDF review platform combining Bluebeam's review workflow and Figma-like speed and collaboration. Target large Revit drawing sets, instant navigation to assigned corrections, exact drawing fidelity and minimal employee effort. Do not recreate unrelated Bluebeam functionality. Favor a simple modular monolith, benchmark-driven optimization, tested implementation and backward compatibility over premature infrastructure or rewrites. Actual ERP integration and deployment are explicitly deferred by the owner; continue standalone code improvements.
+Build an independent, commercially viable engineering PDF review platform combining Bluebeam's review workflow and Figma-like speed and collaboration. Target large Revit drawing sets, instant navigation to assigned corrections, exact drawing fidelity and minimal employee effort. Do not recreate unrelated Bluebeam functionality. Favor a simple modular monolith, benchmark-driven optimization, tested implementation and backward compatibility over premature infrastructure or rewrites.
 
 ## Start here
 1. Inspect current branch, source and tests. If GitHub only contains a README, import this complete source snapshot first; do not start over. Earlier GitHub write operations returned 403. No source commit was confirmed as of this checkpoint.
@@ -21,7 +25,7 @@ Build an independent, commercially viable engineering PDF review platform combin
 - Never modify original PDFs; store immutable revisions and canonical page coordinates. Respect CropBox, rotation, page size and drawing geometry. Never report uncalibrated pixels as real distances.
 - Authorize every document/asset/read/write/socket request and server-side transition; no self-approval. Enforce expected versions, atomic audit/outbox and idempotent notification retries.
 - Preserve fast first visibility; measure total work, first sharp viewport, cache misses, memory and network separately. Report regressions honestly. Avoid claim of zero defects or fastest worldwide without evidence.
-- Never expose this local pilot to the internet. No credentials, generated accounts, private PDFs, private ERP implementation or sensitive metadata in this public repo. Do not modify ERP unless separately authorized. Check dependencies and PDF engine licensing before distribution.
+- Keep the local FastAPI pilot loopback-only. No credentials, generated accounts, private PDFs, private ERP implementation or sensitive metadata in this public repo. Do not modify ERP unless separately authorized. Check dependencies and PDF engine licensing before distribution.
 - Before each commit run focused and regression tests, inspect changes, update ROADMAP.md and BENCHMARK.md with actual commands/results and outstanding limitations; update architecture if decisions change. Record the commit SHA and next actionable milestone. Do not mark untested features complete or substitute mocks for production verification.
 
 ## Latest continuation: P7 hardening
@@ -31,4 +35,4 @@ Read the newest ROADMAP.md entry and DEPLOYMENT.md first. This snapshot adds wor
 Read the final P7 checkpoint at the end of ROADMAP.md and DEPLOYMENT.md. The latest source tree adds identity storage quotas, atomic login throttling, WebSocket limits, offline cache maintenance, encrypted snapshot tooling and hardened Compose staging. Do not revert these to the earlier checkpoint. 42 automated tests passed; P7 is not production-certified. Start by running CI/browser/Compose on a permitted host, then real Revit fidelity and 2 GiB stress tests, OS-level native sandbox, automatic eviction, localization/accessibility, encrypted offsite operations and production review. No actual ERP or GitHub changes in this pass.
 
 ## Latest continuation — workflow speed build
-Use `mgl-review-workflow-optimized.zip` as latest local source checkpoint. Read the final workflow sections of ROADMAP.md, BENCHMARK.md and ARCHITECTURE.md. Preserve the new exact-revision bootstrap/snapshot path, delta reconciliation and replay cursor; keep server-authoritative approval transitions. Run all 46 automated tests and the updated browser smoke test on a supported workstation. Next priority is real browser and Revit corpus profiling, not another architecture rewrite. Previous P7 production gates and deferred ERP integration still apply.
+Read the final workflow sections of ROADMAP.md, BENCHMARK.md and ARCHITECTURE.md. Preserve the exact-revision bootstrap/snapshot path, delta reconciliation and replay cursor, and keep server-authoritative approval transitions. Run the automated and browser smoke tests on a supported workstation. Real browser and Revit corpus profiling remain priorities for production certification.

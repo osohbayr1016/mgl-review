@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RevitYear Condition="'$(RevitYear)' == ''">2024</RevitYear>
+    <TargetFramework Condition="'$(RevitYear)' != '2027'">net48</TargetFramework>
+    <TargetFramework Condition="'$(RevitYear)' == '2027'">net10.0-windows</TargetFramework>
+    <RevitPath Condition="'$(RevitPath)' == ''">$(ProgramW6432)\Autodesk\Revit $(RevitYear)</RevitPath>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>MglReviewBridge</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
+    <DefineConstants>$(DefineConstants);REVIT$(RevitYear)</DefineConstants>
+    <OutputPath>bin/$(RevitYear)/</OutputPath>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Bridge.cs;Endpoint.cs;SheetPicker.cs;SheetPoint.cs;SyncSession.cs;SyncWindow.cs" />
+    <Reference Include="RevitAPI;RevitAPIUI">
+      <HintPath>$(RevitPath)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

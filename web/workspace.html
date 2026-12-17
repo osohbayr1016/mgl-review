@@ -1,5 +1,904 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MGL Review</title><link rel="stylesheet" href="/static/workspace.css"></head><body>
-<section id="login"><form id="loginForm"><div class="brand">MGL<span> REVIEW</span></div><h1>Drawing review</h1><p>Local pilot · Sign in with your configured account</p><label>Account<input id="account" required autocomplete="username"></label><label>Access token<input id="token" type="password" required autocomplete="current-password"></label><button class="primary">Sign in</button><a id="erpSignIn" hidden>Sign in with MGL ERP</a><p id="loginError" role="alert"></p></form></section>
-<div id="app" hidden><header><div class="brand">MGL<span> REVIEW</span></div><select id="documents" aria-label="Drawing"></select><select id="revisions" aria-label="Revision"></select><button id="upload">Upload PDF</button><button id="inbox">Inbox</button><button id="myWork">My work</button><button id="nextWork" disabled>Next task</button><span id="liveState" role="status">Offline</span><select id="follow" aria-label="Follow collaborator"><option value="">Follow nobody</option></select><span id="identity"></span><button id="logout">Sign out</button></header>
-<div class="layout"><aside id="pages"><h2>Sheets</h2><form id="searchForm"><input id="search" placeholder="Find text" aria-label="Find drawing text" maxlength="200"><button>Find</button></form><div id="searchResults"></div><div id="pageList"></div></aside><section class="workspace"><div class="toolbar"><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="fit">Fit</button><button id="rotate" title="Rotate view clockwise">Rotate</button><button id="fullscreen">Full screen</button><select id="tool" aria-label="Markup tool"><option value="pan">Pan</option><option value="pin">Pin</option><option value="arrow">Arrow</option><option value="rect">Rectangle</option><option value="ellipse">Ellipse</option><option value="cloud">Revision cloud</option><option value="pen">Pen</option><option value="highlight">Highlight</option><option value="text">Text</option></select><button id="undo">Undo draft</button><button id="redo">Redo draft</button><button id="compare" disabled>Compare</button><button id="measure" disabled>Measure</button><button id="calibrate" disabled>Set scale</button><a id="export" aria-disabled="true">Export review</a><a id="original" target="_blank" rel="noopener">Original PDF</a><span id="status" role="status"></span></div><main id="viewport" tabindex="0" aria-label="Drawing canvas"><div id="stage"><div id="paper"><div id="tiles"></div><svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg></div></div></main></section><aside class="review"><h2>Corrections <span id="issueCount"></span></h2><select id="filter" aria-label="Status filter"><option value="all">All statuses</option><option value="mine">Assigned to me</option><option>open</option><option>in_progress</option><option>pending_approval</option><option>revision_requested</option><option>approved</option></select><select id="priorityFilter" aria-label="Priority filter"><option value="all">All priorities</option><option>low</option><option>normal</option><option>high</option><option>urgent</option></select><select id="employeeFilter" aria-label="Employee filter"><option value="all">All employees</option></select><div id="issueList"></div><section id="draft" hidden><h3>Assign correction</h3><form id="assignForm"><label>Instruction<textarea id="instruction" required maxlength="4000"></textarea></label><label>Employee<select id="assignee" required></select></label><label>Priority<select id="priority"><option>normal</option><option>low</option><option>high</option><option>urgent</option></select></label><label>Deadline<input id="due" type="date"></label><button id="assignSubmit" class="primary">Assign correction</button><button type="button" id="cancelDraft">Cancel draft</button></form></section><section id="detail"></section></aside></div></div>
-<dialog id="uploadDialog" aria-labelledby="uploadHeading"><form id="uploadForm"><h2 id="uploadHeading">Upload PDF</h2><label><input id="asRevision" type="checkbox"> Add revision to selected drawing</label><label id="titleLabel">Drawing name<input id="title" maxlength="240"></label><label id="projectLabel" hidden>ERP project<select id="project"></select></label><fieldset id="members"><legend>Project employees</legend></fieldset><label>PDF<input id="pdf" type="file" accept="application/pdf,.pdf" required></label><p id="uploadMessage" role="status"></p><button class="primary">Upload and prepare</button><button type="button" data-close="uploadDialog">Cancel</button></form></dialog><dialog id="compareDialog" aria-labelledby="compareHeading" class="comparison"><h2 id="compareHeading">Compare PDF revisions</h2><div class="compare-controls"><label>Before<select id="compareBefore"></select></label><label>After<select id="compareAfter"></select></label><label>Sheet<input id="comparePage" type="number" min="1" value="1"></label><button id="compareRefresh">Compare</button></div><p id="compareMessage" role="status"></p><div class="compare-grid"><figure><figcaption>Before</figcaption><img id="beforeImage" alt="Original revision preview"></figure><figure><figcaption>After</figcaption><img id="afterImage" alt="Corrected revision preview"></figure></div><small>Page numbers must correspond to the same sheet. Full-page previews are not a pixel-difference or engineering validation.</small><button data-close="compareDialog">Close</button></dialog><dialog id="scaleDialog" aria-labelledby="scaleHeading"><form id="scaleForm"><h2 id="scaleHeading">Calibrate drawing scale</h2><p>Select a known dimension, then enter its actual length in millimeters.</p><label>Actual length (mm)<input id="scaleLength" type="number" min="0.001" step="any" required></label><button class="primary">Set scale</button><button type="button" data-close="scaleDialog">Cancel</button></form></dialog><dialog id="inboxDialog" aria-labelledby="inboxHeading"><h2 id="inboxHeading">Notifications</h2><div id="notifications"></div><button data-close="inboxDialog">Close</button></dialog><dialog id="workDialog" aria-labelledby="workHeading"><h2 id="workHeading">My work</h2><p>Corrections that need your action, ordered by priority and deadline.</p><div id="workItems"></div><button data-close="workDialog">Close</button></dialog><div id="toast" role="alert"></div><script type="module" src="/static/workspace.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MGL Review | PDF Drawing Review</title>
+  <meta name="application-name" content="MGL Review">
+  <meta name="description" content="Review engineering drawings with your team. Mark up PDFs, assign corrections and track revisions through approval.">
+  <meta name="theme-color" content="#075581">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="canonical" href="https://mgl-review.pages.dev/">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/svg+xml" href="/static/mgl-review.svg" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="MGL Review">
+  <meta property="og:url" content="https://mgl-review.pages.dev/">
+  <meta property="og:title" content="MGL Review | PDF Drawing Review">
+  <meta property="og:description" content="Review engineering drawings with your team. Mark up PDFs, assign corrections and track revisions through approval.">
+  <meta property="og:image" content="https://mgl-review.pages.dev/static/review-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="MGL Review — PDF drawing review by MGL E&amp;C">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="MGL Review | PDF Drawing Review">
+  <meta name="twitter:description" content="Review engineering drawings with your team. Mark up PDFs, assign corrections and track revisions through approval.">
+  <meta name="twitter:image" content="https://mgl-review.pages.dev/static/review-preview.png">
+  <meta name="twitter:image:alt" content="MGL Review — PDF drawing review by MGL E&amp;C">
+  <link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/approval-queue.css">
+  <link rel="stylesheet" href="/static/smart-sync.css">
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <!-- Reverse neutral tones and retain channel differences for colored linework. -->
+    <filter id="nightPaper" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feColorMatrix values=" .24 -.51 -.51 0 .89
+                             -.51  .24 -.51 0 .91
+                             -.51 -.51  .24 0 .93
+                               0    0    0  1  0"/>
+    </filter>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/><path d="M17 3v6m-3-3h6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10Zm0 0v7h7M8 15h8m-8 3h5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-pages" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M6 8h.01M6 12h.01M6 16h.01"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><path d="M20 15a2 2 0 0 1-2 2H9l-5 4v-6a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
+    <symbol id="i-work" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M9 13l2 2 4-4"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="m5 6 7 6-7 6m7-12 7 6-7 6"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-1-8h11m-4-4 4 4-4 4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10m-7 5h4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-first" viewBox="0 0 24 24"><path d="M5 5v14m12-13-7 6 7 6"/></symbol>
+    <symbol id="i-last" viewBox="0 0 24 24"><path d="M19 5v14M7 6l7 6-7 6"/></symbol>
+    <symbol id="i-single" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9 9h6m-6 4h6"/></symbol>
+    <symbol id="i-continuous" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="8" rx="2"/><rect x="6" y="14" width="12" height="8" rx="2"/></symbol>
+    <symbol id="i-callout" viewBox="0 0 24 24"><path d="M9 14 4 19m0 0v-4m0 4h4"/><rect x="9" y="4" width="12" height="10" rx="2"/><path d="M12 8h6m-6 3h4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1"/><path d="m4 18 5-5 3 2 4-5 4 5"/></symbol>
+    <symbol id="i-select" viewBox="0 0 24 24"><path d="M5 3l14 10-7 1-3 7z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></symbol>
+    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m8 20-5-5a2 2 0 0 1 0-3l8-8a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-7 7H8Zm-2-9 8 8m-4 1h11"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-pan" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-1a5 5 0 0 1-4-2l-4-5a1.6 1.6 0 0 1 2.4-2.1L8 13Z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 4-7 10-7 10S5 14 5 10a7 7 0 0 1 14 0Z"/><circle cx="12" cy="10" r="2"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5m-9 0h9v9"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M5.8 7.2a3.2 3.2 0 0 1 5.9-2.1 3.2 3.2 0 0 1 5.9 2.1 3.2 3.2 0 0 1 2.5 5.2 3.2 3.2 0 0 1-2.5 5.6 3.2 3.2 0 0 1-5.9 1.1A3.2 3.2 0 0 1 5.8 18a3.2 3.2 0 0 1-2.5-5.6 3.2 3.2 0 0 1 2.5-5.2Z"/></symbol>
+    <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></symbol>
+    <symbol id="i-highlight" viewBox="0 0 24 24"><path d="m10 8 6 6m-9 3 2 2 4-1 7-7-6-6-7 7-1 4Zm0 0-3 3h6"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M8 8h8m-4 0v8m-2 0h4"/></symbol>
+    <symbol id="i-shapes" viewBox="0 0 24 24"><rect x="3" y="3" width="9" height="9" rx="1.5"/><circle cx="15.5" cy="15.5" r="5.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h.1M4 12h.1M4 18h.1M9 6h11M9 12h11M9 18h11"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="m8 6-4 4 4 4m-4-4h10a5 5 0 0 1 0 10h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 6 4 4-4 4m4-4H10a5 5 0 0 0 0 10h3"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 16 13-13 5 5L8 21ZM7 12l2 2m1-5 2 2m1-5 2 2"/></symbol>
+    <symbol id="i-scale" viewBox="0 0 24 24"><path d="M4 7v10m16-10v10M4 12h16m-8-4v8"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="i-visible" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-invisible" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12Q12 28 2 12ZM3 3l18 18"/></symbol>
+    <symbol id="i-locked" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+    <symbol id="i-unlocked" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0m-4 8v2"/></symbol>
+    <symbol id="i-isolate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.2M9 12h.2M9 18h.2M15 6h.2M15 12h.2M15 18h.2" stroke-width="3"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6Z"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><rect x="9" y="8" width="6" height="8" rx="1"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M21 4v6h-6m6 0-3-3a8 8 0 1 0 1.5 9"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-assist" viewBox="0 0 24 24"><path d="M10 3 12.5 10 20 12.5 12.5 15 10 22 7.5 15 .5 12.5 7.5 10Z M19 1v6m-3-3h6"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14m-6-9h3m6 4h3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.5"/><path d="M4.5 21v-2a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v2"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M14 4a5 5 0 0 0-4.5 7.2L4 17v3h3l1.5-1.5V17H10l2.8-2.8A5 5 0 1 0 14 4Z"/><path d="M16 8h.01"/></symbol>
+    <symbol id="i-login" viewBox="0 0 24 24"><path d="M13 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M4 12h11m-4-4 4 4-4 4"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M3 21h18M6 21V4h12v17m-5 0v-4h-2v4M10 8h.01M14 8h.01M10 12h.01M14 12h.01"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4c4-3 7 3 14 0v10c-7 3-10-3-14 0"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 11h16m-12 4h.01m4 0h.01m4 0h.01"/></symbol>
+    <symbol id="i-version" viewBox="0 0 24 24"><path d="M9 3h7l4 4v10H9zM16 3v4h4M5 7v14h11M14.5 9v5m-2.5-2.5h5"/></symbol>
+    <symbol id="i-assign" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 3.5 1.5M18 13v7m-3.5-3.5h7"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 10 17-6-5 17-3.5-8L3 10Zm8.5 3L20 4"/></symbol>
+    <symbol id="i-upload-submit" viewBox="0 0 24 24"><path d="M9 16V3m-4 4 4-4 4 4M3 15v4a2 2 0 0 0 2 2h6m2-5 3 3 5-6"/></symbol>
+    <symbol id="i-revise" viewBox="0 0 24 24"><path d="M10 10 5 6l5-4M5 6h9a5 5 0 0 1 0 10h-4m0-2-5 4 5 4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 5v5h5m-5 0a8 8 0 1 1 1 7m7-10v5l3 2"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m8 0v6H5V5h6"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m8 13 6.5-6.5a2.1 2.1 0 0 1 3 3L9 18a4 4 0 0 1-5.7-5.7l8.3-8.3"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></symbol>
+  </svg>
+
+  <div id="bootScreen" role="status">
+    <span class="sr-only">Loading MGL Review…</span>
+    <div class="app-header" aria-hidden="true">
+      <img src="/static/mgl-review.svg" width="36" height="36" alt="">
+      <strong>MGL Review</strong><span class="skeleton"></span>
+    </div>
+    <div class="catalog-content" aria-hidden="true">
+      <div class="skeleton"></div><div class="skeleton"></div>
+      <div class="skeleton-row"></div><div class="skeleton-row"></div>
+      <div class="skeleton-row"></div><div class="skeleton-row"></div>
+    </div>
+  </div>
+  <main id="login" hidden>
+    <section class="login-card" aria-labelledby="loginTitle">
+      <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="/static/mgl-review.svg#mark"/></svg>
+      <h1 id="loginTitle">MGL <span>Review</span></h1>
+      <div id="erpLogin" hidden>
+        <p id="erpLoginHelp">Use your MGL ERP account to access Review.</p>
+        <a id="erpSignIn" class="primary" aria-describedby="erpLoginHelp">Login with System</a>
+      </div>
+      <form id="loginForm" hidden>
+        <label class="icon-field" title="Account"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><input id="account" aria-label="Account" required autocomplete="username"></label>
+        <label class="icon-field" title="Access token"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><input id="token" type="password" aria-label="Access token" required autocomplete="current-password"></label>
+        <button class="icon-button primary" aria-label="Sign in" title="Sign in"><svg class="icon" aria-hidden="true"><use href="#i-login"/></svg></button>
+      </form>
+      <p id="loginError" role="alert"></p>
+      <button type="button" id="retryEmbed" hidden>Reload Review</button>
+    </section>
+  </main>
+
+  <div id="app" hidden>
+    <header class="app-header">
+      <a class="brand-mark" href="/" aria-label="MGL Review home"><img src="/static/mgl-review.svg" width="36" height="36" alt=""></a>
+      <strong class="catalog-brand">MGL <span>Review</span></strong>
+      <a class="catalog-back" id="catalogBack" href="/" hidden>All PDFs</a>
+      <div class="document-controls" id="documentControls" hidden>
+        <svg class="icon file-icon" aria-hidden="true"><use href="#i-file"/></svg>
+        <div class="pdf-tab">
+          <select id="documents" aria-label="Drawing"></select>
+          <div id="detailProgress" class="loading-bar" role="progressbar" aria-label="Sharpening visible PDF" aria-controls="viewport" hidden></div>
+        </div>
+        <select id="revisions" aria-label="PDF version" title="PDF version" hidden></select>
+        <button id="sheetReview" class="corrections-toggle" type="button" aria-controls="sheetReviewBar" aria-expanded="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Review</button>
+        <button type="button" id="toggleLayers" class="corrections-toggle" title="Layers" aria-label="Layers" aria-controls="layerPanel" aria-expanded="false" disabled hidden><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Layers</span></button>
+        <button type="button" id="toggleReview" class="corrections-toggle" title="Show or hide corrections" aria-controls="reviewPanel" aria-expanded="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-review"/></svg>Corrections</button>
+        <button type="button" id="chatReviewButton" class="corrections-toggle" aria-label="Review with ChatGPT" title="Review with ChatGPT" aria-haspopup="dialog" aria-controls="chatReview" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-assist"/></svg><span>ChatGPT</span>
+          <strong id="chatBadge" hidden></strong><progress id="chatProgress" aria-label="Prepared sheets" hidden></progress>
+        </button>
+        <span id="chatAnnounce" class="sr-only" role="status"></span>
+      </div>
+      <div class="header-actions" role="group" aria-label="Workspace">
+        <details class="disclosure collaborators" id="collaborators" hidden>
+          <summary id="onlineToggle" class="icon-button" aria-controls="onlinePanel" title="Online in this PDF">
+            <span id="liveState" role="status" data-state="Offline"><span class="sr-only">Offline</span></span>
+            <svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>
+            <span id="onlineCount">0</span><span class="sr-only"> online in this PDF</span>
+          </summary>
+          <div id="onlinePanel" class="popup" role="group" aria-labelledby="onlineHeading">
+            <strong id="onlineHeading">Online in this PDF</strong>
+            <div id="onlineList"></div>
+          </div>
+        </details>
+        <button type="button" id="upload" class="icon-button accent" aria-label="Replace PDF" title="Replace PDF" disabled><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Replace PDF</span></button>
+        <button type="button" id="inbox" class="icon-button counted" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge" id="inboxCount" aria-hidden="true" hidden></span></button>
+        <button type="button" id="myWork" class="icon-button counted" aria-label="My work" title="My work"><svg class="icon" aria-hidden="true"><use href="#i-work"/></svg><span class="work-label">My work</span><span class="badge" id="myWorkCount" aria-hidden="true" hidden></span></button>
+        <button type="button" id="nextWork" class="icon-button" aria-label="Next task" title="Next task" disabled><svg class="icon" aria-hidden="true"><use href="#i-skip"/></svg></button>
+        <details class="disclosure account">
+          <summary id="accountMenu" class="icon-button avatar" aria-label="Account" title="Account"><span id="initials" aria-hidden="true"></span></summary>
+          <div class="popup account-popup">
+            <strong id="identity"></strong>
+            <button id="logout" type="button" class="icon-button" aria-label="Sign out" title="Sign out"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg></button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <main id="catalog" class="catalog" aria-labelledby="catalogTitle" hidden>
+      <div class="catalog-content">
+        <a id="folderHome" class="folder-home" href="/" hidden><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>Review PDFs</a>
+        <div id="catalogHeading" class="catalog-heading">
+          <h1 id="catalogTitle">Review PDFs</h1>
+          <div class="catalog-actions">
+            <button type="button" id="catalogReviewers" hidden><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>Reviewers</button>
+            <button type="button" id="newFolder" hidden><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>New folder</button>
+            <button type="button" id="renameFolder" hidden><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg>Rename folder</button>
+            <button type="button" class="primary" id="catalogUpload" hidden><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Upload PDF</span></button>
+          </div>
+        </div>
+        <p class="pdf-drop-hint">Drag PDFs anywhere on this page to upload.</p>
+        <div id="embedForms"></div>
+        <div class="catalog-tools" id="catalogTools">
+          <label id="catalogProjectLabel" hidden><span class="sr-only">ERP project</span><select id="catalogProject"></select></label>
+          <label class="catalog-search" hidden>
+            <span class="sr-only">Search PDFs</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input type="search" id="catalogSearch" placeholder="Search PDFs, folders or projects" aria-keyshortcuts="/">
+            <kbd aria-hidden="true">/</kbd>
+          </label>
+          <select id="catalogStatus" aria-label="Filter PDFs by sheet review" hidden>
+            <option value="all">All review states</option>
+            <option value="pending">Review incomplete</option>
+            <option value="issues">Issues found</option>
+            <option value="clear">No issues</option>
+          </select>
+        </div>
+        <div id="catalogLibrary" hidden>
+          <div class="catalog-results">
+            <p class="catalog-count" id="catalogCount" role="status"></p>
+            <button id="clearCatalog" type="button" hidden>Clear filters</button>
+          </div>
+          <div class="catalog-move" id="catalogMove" hidden>
+            <label id="catalogSelectLabel"><input type="checkbox" id="catalogSelectAll">Select all</label>
+            <span id="catalogMoveHint">Drag PDFs onto a folder or select them to move.</span>
+            <select id="catalogDestination" aria-label="Move selected PDFs to" hidden></select>
+            <button type="button" class="primary" id="catalogMoveSubmit" hidden>Move</button>
+          </div>
+          <ul class="catalog-list" id="catalogList" aria-label="PDFs and folders"></ul>
+        </div>
+        <p class="catalog-empty" id="catalogEmpty"></p>
+        <a id="catalogErrorBack" href="/" hidden>Back to all PDFs</a>
+      </div>
+    </main>
+
+    <div class="layout" id="drawingLayout" hidden>
+      <aside id="layerPanel" class="side-panel" aria-label="Layers" tabindex="-1" hidden>
+        <div class="panel-header">
+          <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><h3>Layers</h3>
+          <div class="panel-actions">
+            <button type="button" id="layersSheets" class="icon-button" title="Sheets" aria-label="Switch to sheets"><svg class="icon" aria-hidden="true"><use href="#i-pages"/></svg></button>
+            <button type="button" id="layersClose" class="icon-button" title="Close layers" aria-label="Close layers"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+        <div id="layerBody"></div>
+        <div id="layerFooter"><p role="status" id="layerStatus"></p><div id="layerOutput"></div></div>
+      </aside>
+      <aside id="pages" class="side-panel" aria-label="Sheets" hidden>
+        <div class="panel-header">
+          <svg class="icon" aria-hidden="true"><use href="#i-pages"/></svg>
+          <form id="searchForm" role="search">
+            <input id="search" type="search" aria-label="Find drawing text" title="Find drawing text (/)" aria-keyshortcuts="/" maxlength="200">
+            <button type="submit" class="icon-button" aria-label="Find" title="Find"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+          </form>
+        </div>
+        <div class="page-content">
+          <div id="searchResults"></div>
+          <div id="pageList"></div>
+        </div>
+        <div id="resizeSheets" role="separator" tabindex="0" aria-label="Resize Sheets panel"
+          aria-orientation="vertical" aria-controls="pages" title="Drag to resize Sheets"></div>
+      </aside>
+
+      <section class="workspace" aria-label="Drawing workspace">
+        <section id="sheetReviewBar" aria-label="Sheet review" hidden>
+          <div class="sheet-review-line">
+            <strong id="reviewSheetNumber"></strong>
+            <span class="review-state" id="reviewState" role="status"></span>
+            <span id="reviewTotal" class="meta"></span>
+            <button id="reviewNext" type="button" title="Next unreviewed sheet" aria-label="Next unreviewed sheet"><span>Next unreviewed</span><svg class="icon" aria-hidden="true"><use href="#i-skip"/></svg></button>
+            <button id="reviewHistory" type="button" title="Review history" aria-label="Review history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></button>
+            <button id="openReviewers" type="button" title="Reviewers" aria-label="Reviewers"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Reviewers</span></button>
+            <button id="closeSheetReview" type="button" title="Hide review controls" aria-label="Hide review controls"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+          <div class="sheet-review-line" id="reviewDecision" hidden>
+            <button type="button" id="reviewPin" title="Place a pin on the sheet, then save the markup"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>Add markup</button>
+            <input id="reviewNote" type="text" maxlength="1000" aria-label="Review note" placeholder="Review note (optional)">
+            <button type="button" id="reviewIssues"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>Issues found</button>
+            <button type="button" id="reviewClear"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>No issues</button>
+          </div>
+          <div class="sheet-review-line" id="reviewReceipt">
+            <p id="reviewBy"></p>
+            <button id="reviewStart" type="button">Start review</button>
+          </div>
+          <p id="reviewError" role="alert"></p>
+        </section>
+        <div class="drawing-panes">
+        <div class="drawing-area">
+          <div id="sheetProgress" class="loading-bar" role="progressbar" aria-label="Loading visible sheets" hidden></div>
+          <div class="tool-rail" role="group" aria-label="Markup tools" hidden>
+            <button id="railWork" type="button" class="icon-button" aria-label="Open My work" title="My work"><svg class="icon" aria-hidden="true"><use href="#i-work"/></svg></button>
+            <div class="tool-divider"></div>
+            <button type="button" class="icon-button" aria-label="Pan" title="Pan" data-tool="pan" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-pan"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Select PDF object for Revit" title="Select PDF object for Revit (V)" data-tool="pdf" aria-keyshortcuts="V" aria-pressed="false">Revit</button>
+            <button type="button" class="icon-button" aria-label="Select markup" title="Select markup (S)" data-tool="select" aria-keyshortcuts="S" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-select"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Revision cloud" title="Revision cloud (C) · Outline the part of the drawing that needs attention" data-tool="cloud" aria-keyshortcuts="C" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Pen" title="Pen (D)" data-tool="pen" aria-keyshortcuts="D" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Text" title="Text (T)" data-tool="text" aria-keyshortcuts="T" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-text"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Arrow" title="Arrow (A)" data-tool="arrow" aria-keyshortcuts="A" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Callout" title="Callout (Q)" data-tool="callout" aria-keyshortcuts="Q" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-callout"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Highlight" title="Highlight (H)" data-tool="highlight" aria-keyshortcuts="H" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-highlight"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Image" title="Place image (I)" data-tool="image" aria-keyshortcuts="I" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg></button>
+            <button type="button" class="icon-button" aria-label="Erase draft" title="Erase draft (X)" data-tool="erase" aria-keyshortcuts="X" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-eraser"/></svg></button>
+            <details class="disclosure shapes">
+              <summary id="moreTools" class="icon-button markup-toggle" aria-label="Markup" title="Markup tools"><svg class="icon" aria-hidden="true"><use href="#i-shapes"/></svg><span id="markupToolName">Markup</span></summary>
+              <div class="popup shape-popup" role="group" aria-label="Markup tools">
+                <p id="markupAvailability" hidden>Markup tools will be available when this sheet is ready.</p>
+                <div id="toolCatalog">
+                  <input type="search" id="findTool" aria-label="Find a tool" placeholder="Find a tool">
+                  <div id="toolGroups"></div>
+                </div>
+                <div id="bookmarkList" hidden></div>
+              </div>
+            </details>
+            <div class="tool-divider"></div>
+            <button type="button" id="measure" class="icon-button" aria-label="Measure" title="Measure" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-ruler"/></svg></button>
+            <button type="button" id="railSheets" class="icon-button" aria-label="Show or hide sheets" title="Show or hide sheets" aria-controls="pages"><svg class="icon" aria-hidden="true"><use href="#i-pages"/></svg></button>
+            <input id="markupImage" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          </div>
+
+          <div id="drawingHint" hidden>
+            <span id="drawingTip" role="status"></span>
+            <button type="button" id="useMeasurement" hidden>Calibrate from this line</button>
+            <button type="button" id="finishPath">Finish</button>
+            <button type="button" id="stopPath" aria-label="Cancel drawing">×</button>
+          </div>
+          <button id="stopFollowing" type="button" title="Stop following (Esc)" hidden>
+            <span></span><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+          </button>
+          <main id="viewport" tabindex="0" aria-label="Drawing canvas">
+            <div id="sheetFrame" hidden></div>
+            <section id="drawingPreparation" class="drawing-preparation" aria-labelledby="preparationTitle" hidden>
+              <div class="paper-preview" aria-hidden="true">
+                <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+              </div>
+              <h2 id="preparationTitle">Preparing PDF</h2>
+              <progress id="preparationProgress" aria-label="Sheets prepared"></progress>
+              <p id="preparationMessage" role="status"></p>
+              <button type="button" id="preparationRetry" class="primary" hidden>Try again</button>
+            </section>
+          </main>
+        </div>
+
+        <aside id="referencePane" aria-label="Reference PDF" hidden>
+          <div class="reference-source">
+            <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
+            <div class="pdf-tab">
+              <select id="referenceDocument" aria-label="Reference PDF"></select>
+              <div id="referenceProgress" class="loading-bar" role="progressbar" aria-label="Sharpening reference PDF" aria-controls="referenceViewport" hidden></div>
+            </div>
+            <select id="referenceRevision" aria-label="Reference revision"></select>
+            <button id="closeSplit" type="button" class="icon-button" title="Close Split View" aria-label="Close Split View"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+          <div class="reference-tools">
+            <div class="viewer-group" role="group" aria-label="Reference sheets">
+              <button type="button" class="icon-button" id="referencePrevious" title="Previous reference sheet" aria-label="Previous reference sheet"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
+              <select id="referencePage" aria-label="Reference sheet"></select>
+              <button type="button" class="icon-button" id="referenceNext" title="Next reference sheet" aria-label="Next reference sheet"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+            </div>
+            <div class="viewer-group" role="group" aria-label="Reference zoom">
+              <button type="button" class="icon-button" id="referenceMinus" title="Zoom out reference" aria-label="Zoom out reference"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <button type="button" class="icon-button" id="referenceFit" title="Fit reference sheet" aria-label="Fit reference sheet"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
+              <button type="button" class="icon-button" id="referencePlus" title="Zoom in reference" aria-label="Zoom in reference"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+              <button type="button" class="icon-button" id="referenceRotateLeft" title="Rotate reference left 90°" aria-label="Rotate reference left 90°" disabled><svg class="icon rotate-left" aria-hidden="true"><use href="#i-rotate"/></svg></button>
+              <button type="button" class="icon-button" id="referenceRotateRight" title="Rotate reference right 90°" aria-label="Rotate reference right 90°" disabled><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button>
+            </div>
+          </div>
+          <div id="referenceViewport" tabindex="0" aria-label="Reference drawing" role="region">
+            <div id="referenceFrame"></div>
+            <div id="referenceNotice">
+              <span id="referenceStatus" role="status"></span>
+              <button id="referenceRetry" type="button" hidden>Try again</button>
+            </div>
+          </div>
+        </aside>
+        </div>
+
+        <div class="viewer-bar">
+          <div class="viewer-group" role="group" aria-label="Panels">
+            <button type="button" id="togglePages" class="icon-button" aria-label="Sheets" title="Sheets" aria-controls="pages" aria-expanded="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-pages"/></svg></button>
+          </div>
+          <div class="viewer-group history-controls" role="group" aria-label="Draft history" hidden>
+            <button type="button" id="undo" class="icon-button" aria-label="Undo draft" title="Undo draft" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <button type="button" id="redo" class="icon-button" aria-label="Redo draft" title="Redo draft" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button>
+          </div>
+          <div class="viewer-group page-controls" role="group" aria-label="Page navigation" hidden>
+            <button type="button" id="singlePage" class="icon-button" aria-label="Single sheet" title="Single sheet" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-single"/></svg></button>
+            <button type="button" id="continuousPages" class="icon-button" aria-label="Continuous sheets" title="Continuous sheets" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-continuous"/></svg></button>
+            <button type="button" id="splitView" class="icon-button" aria-label="Split View" title="Split View" aria-pressed="false" aria-controls="referencePane"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="8" height="16" rx="1.5"/><rect x="14" y="4" width="8" height="16" rx="1.5"/></svg></button>
+            <button type="button" id="firstPage" class="icon-button" aria-label="First sheet" title="First sheet" disabled><svg class="icon" aria-hidden="true"><use href="#i-first"/></svg></button>
+            <button type="button" id="previousPage" class="icon-button" aria-label="Previous sheet" title="Previous sheet" disabled><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
+            <button type="button" id="pageNumber" class="viewer-value" title="Go to sheet" aria-label="Go to sheet"></button>
+            <button type="button" id="nextPage" class="icon-button" aria-label="Next sheet" title="Next sheet" disabled><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+            <button type="button" id="lastPage" class="icon-button" aria-label="Last sheet" title="Last sheet" disabled><svg class="icon" aria-hidden="true"><use href="#i-last"/></svg></button>
+          </div>
+          <div class="viewer-group view-controls" role="group" aria-label="View controls" hidden>
+            <button type="button" id="minus" class="icon-button" aria-label="Zoom out" title="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+            <button type="button" id="zoomLevel" class="viewer-value" title="Set zoom" aria-label="Set zoom"></button>
+            <button type="button" id="plus" class="icon-button" aria-label="Zoom in" title="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button type="button" id="fit" class="icon-button" aria-label="Fit sheet" title="Fit sheet"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
+            <button type="button" id="rotateLeft" class="icon-button" aria-label="Rotate sheet left 90°" aria-keyshortcuts="[" title="Rotate sheet left 90° · ["><svg class="icon rotate-left" aria-hidden="true"><use href="#i-rotate"/></svg></button>
+            <button type="button" id="rotate" class="icon-button" aria-label="Rotate sheet right 90°" aria-keyshortcuts="]" title="Rotate sheet right 90° · ]"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button>
+            <span id="rotationStatus" class="sr-only" role="status"></span>
+            <button type="button" id="darkDrawing" class="icon-button" aria-label="Dark Drawing Mode" title="Dark Drawing Mode" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+            <button type="button" id="calibrate" class="viewer-value" aria-label="Set scale" aria-haspopup="dialog" title="Set scale" disabled><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg><span id="scaleStatus">Set scale</span></button>
+            <details class="disclosure view-options">
+              <summary id="viewOptions" class="icon-button" aria-label="View options" title="View options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>
+              <div class="popup view-popup">
+                <button type="button" id="rotateAllLeft" class="rotation-action"><svg class="icon rotate-left" aria-hidden="true"><use href="#i-rotate"/></svg>Rotate all sheets left</button>
+                <button type="button" id="rotateAllRight" class="rotation-action"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>Rotate all sheets right</button>
+                <button type="button" id="resetRotations" class="rotation-action"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg>Reset all rotations</button>
+                <button type="button" id="fullscreen" class="icon-button" aria-label="Full screen" title="Full screen"><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg></button>
+                <button type="button" id="compare" class="icon-button" aria-label="Compare revisions" title="Compare revisions" disabled><svg class="icon" aria-hidden="true"><use href="#i-compare"/></svg></button>
+                <a id="original" class="icon-button" target="_blank" rel="noopener" aria-label="Original PDF" title="Original PDF"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg></a>
+                <a id="export" class="icon-button" aria-label="Export review" title="Export review" aria-disabled="true"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <aside id="reviewPanel" class="side-panel review" aria-label="Corrections" data-view="list" tabindex="-1" hidden>
+        <div class="panel-header">
+          <button type="button" id="reviewBack" class="icon-button" aria-label="Back to corrections" title="Back to corrections" hidden><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
+          <div id="reviewCount" class="correction-count"><strong>Corrections</strong><span id="issueCount" aria-label="Corrections"></span></div>
+          <strong id="panelTitle" hidden></strong>
+          <div class="panel-actions">
+            <button type="button" id="resumeDraft" class="icon-button" aria-label="Open draft" title="Open draft" hidden><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg><span class="badge" id="resumeDraftCount" aria-hidden="true" hidden></span></button>
+            <button type="button" id="toggleFilters" class="icon-button" aria-label="Filter corrections" title="Filter corrections" aria-controls="reviewFilters" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></button>
+            <button type="button" id="closeReview" class="icon-button" aria-label="Close corrections" title="Close corrections"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+        <div id="reviewBody">
+          <button type="button" id="chatResume" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-assist"/></svg>
+            ChatGPT drafts <span id="chatCount"></span>
+            <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+          </button>
+          <section id="chatPreview" aria-label="ChatGPT drafts" hidden>
+            <div class="chat-queue">
+              <div class="chat-switch" role="group" aria-label="Findings">
+                <button type="button" id="chatPending" aria-pressed="true">Drafts</button>
+                <button type="button" id="chatDone" aria-pressed="false">Reviewed</button>
+              </div>
+              <div id="chatDisplay">
+                <label><input type="checkbox" id="chatIsolate">Selected only</label>
+                <button type="button" id="chatMultiple" aria-expanded="false" aria-controls="chatBatch">Select multiple</button>
+              </div>
+              <div id="chatBatch" hidden>
+                <label><input type="checkbox" id="chatSelectAll">Select all</label>
+                <button type="button" id="chatAdd" disabled>Edit as drafts</button>
+              </div>
+              <div id="chatNotice" role="status"></div>
+            </div>
+            <p class="meta" id="chatHint">Only you see these drafts. Check each location before sharing.</p>
+            <div id="chatFindings"></div>
+          </section>
+          <section id="reviewList" aria-label="Correction list">
+            <button id="addPin" type="button" class="primary" disabled title="Place a pin on the drawing (P)">
+              <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>Add pin
+            </button>
+            <div class="work-tabs markup-scope" role="group" aria-label="Markup scope">
+              <button id="allMarkups" type="button" aria-pressed="true">All markups</button>
+              <button id="myMarkups" type="button" aria-pressed="false">My markups</button>
+            </div>
+            <div id="markupProgress" hidden>
+              <span id="markupSummary"></span>
+              <progress id="markupMeter" aria-label="Approved markups"></progress>
+            </div>
+            <div id="reviewFilters" hidden>
+              <select id="filter" aria-label="Status filter"><option value="all">All statuses</option><option value="mine">Assigned to me</option><option value="markup">Unassigned markups</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="pending_approval">Pending approval</option><option value="revision_requested">Revision requested</option><option value="approved">Approved</option></select>
+              <select id="priorityFilter" aria-label="Priority filter"><option value="all">All priorities</option><option>low</option><option>normal</option><option>high</option><option>urgent</option></select>
+              <select id="employeeFilter" aria-label="Employee filter"><option value="all">All employees</option></select>
+            </div>
+            <div id="issueList"></div>
+            <p id="markupEmpty" class="meta" hidden></p>
+          </section>
+          <ol id="draftList" aria-label="All markup drafts" hidden></ol>
+          <section id="draft" aria-label="Markup draft" hidden>
+            <nav id="draftPicker" aria-label="Markup drafts" hidden>
+              <div class="draft-steps">
+                <button type="button" id="previousDraft" class="icon-button" aria-label="Previous draft" title="Previous draft"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
+                <span id="draftPosition" role="status" aria-atomic="true"></span>
+                <button type="button" id="nextDraft" class="icon-button" aria-label="Next draft" title="Next draft"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+              </div>
+              <button type="button" id="allDrafts" aria-controls="draftList"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>All drafts</button>
+            </nav>
+            <div id="draftContext" class="meta" hidden></div>
+            <form id="assignForm">
+              <label class="draft-field"><span>Markup comment</span><textarea id="instruction" aria-label="Instruction" required maxlength="4000"></textarea></label>
+              <div id="assigneeField" class="draft-field" hidden>
+                <span id="assigneeLabel">Add people</span>
+                <div id="assigneePicker" class="assignee-picker">
+                  <button id="assignee" class="assignee-trigger" type="button" aria-labelledby="assigneeLabel" aria-describedby="assigneeValue assigneeHelp"
+                    aria-expanded="false" aria-controls="assigneeMenu" disabled>
+                    <span id="assigneeValue" class="assignee-value">Select a person (optional)</span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+                  </button>
+                  <div id="assigneeMenu" class="assignee-menu" hidden>
+                    <input id="assigneeSearch" class="assignee-input" type="search" maxlength="128" autocomplete="off" spellcheck="false"
+                      placeholder="Search names" title="Search in Cyrillic or Latin" aria-label="Search people" role="combobox"
+                      aria-autocomplete="list" aria-controls="assigneeSuggestions" aria-expanded="false">
+                    <div id="assigneeSuggestions" class="assignee-suggestions" role="listbox" aria-label="Matching people"></div>
+                    <small id="assigneeSearchStatus" class="assignee-status meta" role="status"></small>
+                  </div>
+                </div>
+                <small id="assigneeHelp" class="meta">The person you assign can edit this markup and its comment.</small>
+              </div>
+              <label class="icon-field" title="Priority"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>Priority<select id="priority" aria-label="Priority"><option>normal</option><option>low</option><option>high</option><option>urgent</option></select></label>
+              <label class="icon-field" title="Deadline"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>Deadline<input id="due" type="date" aria-label="Deadline"></label>
+              <div class="form-actions">
+                <button id="assignSubmit" class="icon-button primary assign-action" aria-label="Assign correction"><svg class="icon" aria-hidden="true"><use href="#i-assign"/></svg>Assign correction</button>
+                <button type="button" id="cancelDraft" class="icon-button" aria-label="Cancel draft" title="Cancel draft"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+              </div>
+              <div id="objectControls">
+                <div class="object-title"><strong id="objectCount"></strong><button type="button" id="editObjects">Select &amp; edit</button></div>
+                <p id="cloudHelp" class="meta" hidden>A revision cloud is a wavy outline around an area that needs attention. Drag on the drawing to outline that area.</p>
+                <div id="objectActions" hidden></div>
+                <button type="button" id="recalculateDimension" hidden>Recalculate with current scale</button>
+                <label id="labelField" hidden>Drawing text<input id="drawingLabel" maxlength="256" placeholder="Use instruction"></label>
+                <label id="urlField" hidden>Web address<input id="linkAddress" type="url" maxlength="2048" placeholder="https://…"></label>
+                <label id="regionField" hidden>Go to sheet<select id="linkSheet"></select></label>
+                <div id="draftLink"></div>
+              </div>
+            </form>
+          </section>
+          <section id="detail" aria-label="Correction details" hidden></section>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <dialog id="uploadDialog" aria-labelledby="uploadHeading">
+    <form id="uploadForm">
+      <h2 id="uploadHeading">Upload PDF</h2>
+      <p id="uploadDrawing"></p>
+      <p class="meta" id="uploadHint"></p>
+      <label class="icon-field"><input id="asRevision" type="checkbox">Add a new version to this drawing</label>
+      <label id="titleLabel" class="icon-field" title="Drawing name"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><input id="title" aria-label="Drawing name" maxlength="240"></label>
+      <label id="projectLabel" class="icon-field" title="ERP project" hidden><svg class="icon" aria-hidden="true"><use href="#i-building"/></svg><select id="project" aria-label="ERP project"></select></label>
+      <fieldset id="members"><legend><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span class="sr-only">Project employees</span></legend></fieldset>
+      <label class="file-picker" title="Choose PDF"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span class="file-name"></span><span class="pdf-prompt">Choose a PDF or drop it here</span><input id="pdf" aria-label="Choose PDF" type="file" accept="application/pdf,.pdf" required></label>
+      <p id="uploadMessage" role="status"></p>
+      <div class="form-actions">
+        <button id="uploadSubmit" class="primary">Upload and prepare</button>
+        <button type="button" data-close="uploadDialog">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="folderDialog" aria-labelledby="newFolderTitle">
+    <form id="folderForm">
+      <h2 id="newFolderTitle">New folder</h2>
+      <label>Folder name<input id="folderName" required maxlength="160" autofocus></label>
+      <label id="folderProjectLabel" hidden>ERP project<select id="folderProject"></select></label>
+      <p id="folderFormMessage" role="status"></p>
+      <div class="form-actions">
+        <button id="folderSubmit" class="primary">Create folder</button>
+        <button type="button" data-close="folderDialog">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="batchDialog" aria-labelledby="batchTitle">
+    <form id="batchForm">
+      <h2 id="batchTitle">Upload PDFs</h2>
+      <p class="meta">New PDFs start at V1. To update a drawing, use Replace PDF.</p>
+      <label class="file-picker"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>Select PDF files or drop them here</span><input id="batchFiles" aria-label="Select PDF files" type="file" accept="application/pdf,.pdf" multiple required></label>
+      <label id="batchTitleLabel" hidden>Drawing name<input id="batchDrawingName" maxlength="240"></label>
+      <label id="batchProjectLabel" hidden>ERP project<select id="batchProject"></select></label>
+      <progress id="batchProgress" aria-label="PDFs uploaded" value="0" max="1" hidden></progress>
+      <ul id="batchFileList" aria-label="Upload progress"></ul>
+      <p id="batchMessage" role="status"></p>
+      <div class="form-actions">
+        <button id="batchSubmit" class="primary">Upload PDFs</button>
+        <button type="button" id="batchClose" data-close="batchDialog">Close</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="reviewLog" aria-labelledby="reviewLogTitle">
+    <div class="review-log-head">
+      <h2 id="reviewLogTitle">Review history</h2>
+      <button class="icon-button" type="button" data-close="reviewLog" aria-label="Close review history"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <ol id="reviewEvents"></ol>
+    <button id="moreReviewEvents" type="button" hidden>Earlier reviews</button>
+  </dialog>
+  <dialog id="reviewersDialog" aria-labelledby="reviewersTitle">
+    <div class="review-log-head">
+      <h2 id="reviewersTitle">Reviewers</h2>
+      <button class="icon-button" type="button" data-close="reviewersDialog" aria-label="Close reviewers"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="review-ranking-controls">
+      <select id="reviewScope" aria-label="Reviewer ranking scope"><option value="all">All accessible PDFs</option><option value="revision">This PDF revision</option></select>
+      <select id="reviewSort" aria-label="Rank reviewers by"><option value="completed">Most reviewed</option><option value="clear">Most with no issues</option></select>
+    </div>
+    <p class="meta">Each sheet counts once per reviewer and revision. Only completed reviews count.</p>
+    <p id="reviewersMessage" role="status"></p>
+    <table id="reviewerTable" hidden>
+      <thead><tr><th>Reviewer</th><th>Reviewed</th><th>No issues</th><th>Issues</th></tr></thead>
+      <tbody id="reviewersList"></tbody>
+    </table>
+  </dialog>
+  <dialog id="chatReview" aria-labelledby="chatTitle">
+    <header>
+      <h2 id="chatTitle"><svg class="icon" aria-hidden="true"><use href="#i-assist"/></svg>ChatGPT review</h2>
+      <button id="chatClose" class="icon-button" aria-label="Close ChatGPT review"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <p id="chatDrawing"></p>
+    <div class="chat-tabs">
+      <button id="chatPrepare" aria-pressed="true">Prepare drawings</button>
+      <button id="chatResults" aria-pressed="false">Review findings</button>
+    </div>
+    <section id="chatSource">
+      <div id="chatSetup">
+      <label for="chatFocus">What should ChatGPT check?</label>
+      <textarea id="chatFocus" rows="3" maxlength="2000" placeholder="E.g. Compare door tags with the schedule and check the corridor widths."></textarea>
+      <small>Leave blank for tags, dimensions, spelling and conflicts. Results in Mongolian.</small>
+      <div class="chat-range">
+        <label for="chatPages" id="chatRangeLabel">Sheets</label>
+        <button id="chatCurrent">Current</button><button id="chatAll">All</button>
+      </div>
+      <input id="chatPages" autocomplete="off" maxlength="999" placeholder="1, 3–5" aria-describedby="chatStatus">
+      <label for="chatReference">Compare with</label>
+      <select id="chatReference"></select>
+      <label id="chatOther" hidden>Reference sheets
+        <input id="chatReferencePages" maxlength="999" autocomplete="off" placeholder="1, 3–5 or All">
+        <small id="chatReferenceInfo"></small>
+      </label>
+      <label id="chatDetailLabel"><input type="checkbox" id="chatDetail">Higher detail for small text <small>Slower</small></label>
+      <p class="chat-help">Keep this drawing and revision open. You can keep working while the sheets are prepared.</p>
+      <p id="chatInputError" role="alert"></p>
+      <button id="chatStart" class="primary">Prepare in background</button>
+      </div>
+      <div id="chatTask" hidden>
+      <p id="chatSummary"></p>
+      <div class="chat-packet">
+        <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
+        <div><strong id="chatStatus" role="status"></strong><p id="chatQuality"></p></div>
+      </div>
+      <div id="chatReady" hidden>
+      <p class="chat-privacy">Only share drawings approved for ChatGPT. The copy includes visible sheet content, including title blocks. Review markups and conversations are excluded.</p>
+      <button class="primary" id="chatLaunch" disabled>Open ChatGPT <span aria-hidden="true">↗</span></button>
+      <p class="chat-help">Attach the downloaded file in ChatGPT and paste the instructions. Nothing is uploaded automatically.</p>
+      <p id="chatLaunchStatus" role="status"></p>
+      <details id="chatManual">
+        <summary>Preview instructions &amp; manual options</summary>
+        <textarea id="chatPrompt" readonly aria-label="Review instructions" rows="5"></textarea>
+        <div class="chat-actions">
+          <button id="chatCopy" disabled>Copy instructions</button>
+          <button id="chatPDF" disabled>Save PDF</button>
+          <button id="chatPNG" hidden>Save image</button>
+          <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPT ↗</a>
+        </div>
+      </details>
+      </div>
+      <div class="chat-actions">
+        <button id="chatHide" class="primary">Keep working</button>
+        <button id="chatCancel">Cancel preparation</button>
+        <button id="chatRetry" class="primary" hidden>Retry</button>
+        <button id="chatEdit" hidden>Edit request</button>
+      </div>
+      </div>
+    </section>
+    <section id="chatReport" hidden>
+      <p>Paste the JSON block from ChatGPT to preview private drafts in Corrections. Check the locations and tools. Accept shares the markup with the drawing members. Use Add people to assign it as a correction.</p>
+      <label for="chatReply">ChatGPT reply</label>
+      <textarea id="chatReply" rows="3" placeholder="Paste the JSON block here" autocomplete="off" spellcheck="false"></textarea>
+      <button id="chatParse" class="primary">Show drafts in Corrections</button>
+      <p id="chatFeedback" role="status"></p>
+    </section>
+  </dialog>
+  <template id="chatAssigneeTemplate">
+    <div class="assignee-picker finding-assignee">
+      <button class="assignee-trigger" type="button" aria-expanded="false" disabled>
+        <span class="assignee-value">Add people</span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+      </button>
+      <div class="assignee-menu" hidden>
+        <input class="assignee-input" type="search" maxlength="128" autocomplete="off" spellcheck="false"
+          placeholder="Search names" title="Search in Cyrillic or Latin" aria-label="Search people" role="combobox"
+          aria-autocomplete="list" aria-expanded="false">
+        <div class="assignee-suggestions" role="listbox" aria-label="Matching people"></div>
+        <small class="assignee-status meta" role="status"></small>
+      </div>
+    </div>
+  </template>
+  <dialog id="syncDialog" class="smart-dialog" aria-labelledby="syncTitle" lang="mn">
+    <h2 id="syncTitle">Revit Smart Sync</h2>
+    <form id="syncForm">
+      <p>Revit дотор Add-Ins → MGL Review → Smart Sync цонхыг нээгээд энд кодоо оруулна уу.</p>
+      <div class="smart-row">
+        <label>Revit<select id="syncYear"><option>2021</option><option selected>2024</option><option>2027</option></select></label>
+        <label>Холбох код<input id="syncPin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required placeholder="000000"></label>
+        <button class="primary" type="submit">Холбох</button>
+      </div>
+      <p class="meta">Энэ таб нээлттэй үед таны засварууд болон үзэх эрхтэй, элементтэй холбосон засварууд Revit-д харагдана. PDF дээр засвар нээхэд холбосон элемент рүү очно.</p>
+      <a id="syncDownload" href="/api/revit/MglReviewBridge.zip" download>Нэмэлт татах · Install.ps1 -Update</a>
+    </form>
+    <div id="syncActive" hidden>
+      <p>Revit-д элемент сонгоод холбоотой засваруудыг харна уу. «Нотлох зураг авах» товч дарсны дараа энэ таб дээр зургаа шалгана.</p>
+      <label><input type="checkbox" id="syncAuto" checked> Засвар нээхэд Revit рүү автоматаар очих</label>
+    </div>
+    <p role="status" id="syncMessage"></p>
+    <div class="form-actions"><button id="syncStop" type="button" hidden>Холболт салгах</button><button type="button" data-close="syncDialog">Хаах</button></div>
+  </dialog>
+  <dialog id="photoDialog" class="smart-dialog" aria-labelledby="photoTitle" lang="mn">
+    <h2 id="photoTitle">Revit-ийн нотлох зураг</h2>
+    <p id="photoIssue"></p>
+    <img id="photoPreview" alt="Элементийн ойр орчны зураг">
+    <label>Хийсэн өөрчлөлт<textarea id="photoNote" rows="2" maxlength="4000"></textarea></label>
+    <p id="photoMessage" role="status"></p>
+    <div class="form-actions"><button data-close="photoDialog" type="button">Болих</button><button id="photoAttach" type="button">Зөвхөн хавсаргах</button><button class="primary" id="photoSubmit" type="button">Хяналтад илгээх</button></div>
+  </dialog>
+  <dialog id="revisionCheck" class="smart-dialog" aria-labelledby="checkTitle" lang="mn">
+    <div class="smart-row">
+      <h2 id="checkTitle">Өмнөх засваруудыг тулгах</h2>
+      <button type="button" data-close="revisionCheck">Хаах</button>
+    </div>
+    <p class="meta">Зөвхөн тэмдэглэсэн хэсгийн дүрсийг харьцуулна. Эцсийн шийдвэрийг хянагч гаргана.</p>
+    <div class="smart-row"><label>Засвар<select id="checkIssue"></select></label><button id="checkRetry" hidden>Дахин шалгах</button></div>
+    <p id="checkInstruction"></p>
+    <p role="status" id="checkProgress"></p>
+    <div class="compare-grid">
+      <figure><figcaption id="checkOriginal"></figcaption><div id="checkBefore"></div></figure>
+      <figure><figcaption><label>Шинэ хувилбар<select id="checkSheet"></select></label></figcaption><div id="checkAfter"></div></figure>
+    </div>
+    <p id="checkResult"></p>
+    <div class="form-actions"><button id="checkShow">Засвар нээх</button><button id="checkPrev">Өмнөх</button><button id="checkNext" class="primary">Дараах</button></div>
+  </dialog>
+  <dialog id="compareDialog" aria-labelledby="compareHeading" class="comparison">
+    <h2 id="compareHeading"><svg class="icon" aria-hidden="true"><use href="#i-compare"/></svg><span class="sr-only">Compare PDF revisions</span></h2>
+    <div class="compare-controls">
+      <label class="icon-field" title="Before"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><select id="compareBefore" aria-label="Before"></select></label>
+      <label class="icon-field" title="After"><svg class="icon" aria-hidden="true"><use href="#i-version"/></svg><select id="compareAfter" aria-label="After"></select></label>
+      <label class="icon-field" title="Sheet"><svg class="icon" aria-hidden="true"><use href="#i-pages"/></svg><input id="comparePage" aria-label="Sheet" type="number" min="1" value="1"></label>
+      <button id="compareRefresh" class="icon-button" aria-label="Compare" title="Compare"><svg class="icon" aria-hidden="true"><use href="#i-compare"/></svg></button>
+    </div>
+    <p id="compareMessage" role="status"></p>
+    <button type="button" id="checkOpen" lang="mn">Өмнөх засваруудыг тулгах</button>
+    <div id="compareGrid" class="compare-grid" hidden>
+      <figure><figcaption title="Before"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span class="sr-only">Before</span></figcaption><img id="beforeImage" alt="Original revision preview"></figure>
+      <figure><figcaption title="After"><svg class="icon" aria-hidden="true"><use href="#i-version"/></svg><span class="sr-only">After</span></figcaption><img id="afterImage" alt="Corrected revision preview"></figure>
+    </div>
+    <div class="form-actions"><button type="button" class="icon-button" data-close="compareDialog" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  </dialog>
+  <dialog id="viewerValueDialog" aria-labelledby="viewerValueHeading">
+    <form id="viewerValueForm">
+      <h2 id="viewerValueHeading"></h2>
+      <label for="viewerValue" id="viewerValueLabel"></label>
+      <input id="viewerValue" type="number" step="1" required>
+      <div class="form-actions">
+        <button type="submit" class="icon-button primary" aria-label="Apply" title="Apply"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></button>
+        <button type="button" class="icon-button" data-close="viewerValueDialog" aria-label="Cancel" title="Cancel"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="scaleDialog" aria-labelledby="scaleHeading">
+    <form id="scaleForm" novalidate>
+      <header>
+        <h2 id="scaleHeading"><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg>Set scale</h2>
+        <button type="button" class="icon-button" data-close="scaleDialog" aria-label="Close scale settings"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </header>
+      <p id="scaleContext"></p>
+      <label>Apply to<select id="scalePages"></select></label>
+      <label id="scaleRangeRow" hidden>Sheet numbers<input id="scaleRange" placeholder="1-3, 5, 8" maxlength="800"></label>
+      <div id="scaleArea" hidden>
+        <label>Viewport name<input id="scaleAreaName" maxlength="48"></label>
+        <button type="button" id="scaleDrawArea">Draw rectangle</button>
+      </div>
+      <div class="scale-methods" role="group" aria-label="Scale method">
+        <button type="button" id="scaleUsePreset" aria-pressed="true">Preset</button>
+        <button type="button" id="scaleUseCustom" aria-pressed="false">Custom</button>
+        <button type="button" id="scalePick"><svg class="icon" aria-hidden="true"><use href="#i-ruler"/></svg>Calibrate</button>
+      </div>
+      <div id="scalePresetRow" class="scale-row">
+        <label>Drawing scale<select id="scalePreset"></select></label>
+        <button type="button" id="scaleForget" hidden>Remove preset</button>
+      </div>
+      <div id="scaleCustomRow" hidden></div>
+      <small id="scaleHelp">For a resized PDF, calibrate using a known length.</small>
+      <label><input id="scaleSeparate" type="checkbox">Separate Y scale</label>
+      <div id="scaleVertical" hidden>
+        <div id="scaleYRow"></div>
+        <button type="button" id="scalePickY">Calibrate Y</button>
+      </div>
+      <div class="scale-row">
+        <label>Display units<select id="scaleUnit"></select></label>
+        <label>Precision<select id="scalePrecision"></select></label>
+      </div>
+      <div class="scale-summary"><output id="scalePreview"></output><button type="button" id="scaleSave">+ Add preset</button></div>
+      <small>Saved in this browser for your account and PDF version. Existing dimensions keep their scale.</small>
+      <p id="scaleError" role="alert"></p>
+      <div class="form-actions">
+        <button type="button" id="scaleClear" class="danger">Clear scale</button>
+        <button type="button" data-close="scaleDialog">Cancel</button>
+        <button class="primary" id="scaleApply">Apply scale</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="inboxDialog" aria-labelledby="inboxHeading">
+    <header class="inbox-header">
+      <h2 id="inboxHeading">Notifications</h2>
+      <button type="button" class="icon-button" data-close="inboxDialog" aria-label="Close notifications" title="Close" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div id="notifications"></div>
+  </dialog>
+  <dialog id="approvalQueue" aria-labelledby="approvalTitle" lang="mn">
+    <header class="work-header">
+      <h2 id="approvalTitle">Баталгаажуулах засварууд</h2>
+      <span id="approvalProgress" aria-live="polite"></span>
+      <button type="button" class="icon-button work-close" data-close="approvalQueue" aria-label="Хаах"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="approval-body">
+      <div id="approvalContent" hidden>
+        <div class="approval-context">
+          <strong id="approvalDrawing"></strong>
+          <button type="button" id="approvalFit" aria-pressed="false">Бүтэн хуудас</button>
+        </div>
+        <div class="approval-pair">
+          <figure><figcaption>Өмнө</figcaption><div id="approvalBefore"></div></figure>
+          <figure><figcaption>Дараа</figcaption><div id="approvalAfter"></div></figure>
+        </div>
+        <p id="approvalWarning" hidden>Хуудасны харьцаа өөр байна. Байршлыг бүтэн хуудсаар нягтална уу.</p>
+        <dl>
+          <dt>Даалгавар</dt><dd id="approvalTask"></dd>
+          <dt>Гүйцэтгэл</dt><dd id="approvalNote"></dd>
+          <dt>Ажилтан</dt><dd id="approvalPerson"></dd>
+        </dl>
+        <label id="approvalFeedback" hidden>Юуг дахин засах вэ?
+          <textarea id="approvalReason" maxlength="4000" rows="2" required></textarea>
+        </label>
+      </div>
+      <p id="approvalMessage" role="status"></p>
+    </div>
+    <footer>
+      <button type="button" id="approvalPrevious"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>Өмнөх</button>
+      <button type="button" id="approvalRetry" hidden>Дахин ачаалах</button>
+      <button type="button" id="approvalRequest" hidden>Дахин засуулах</button>
+      <button type="button" id="approvalSubmit" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span id="approvalLabel">Батлах, дараагийн</span></button>
+      <button type="button" id="approvalNext" class="primary" hidden>Дараагийн</button>
+      <button type="button" id="approvalDone" class="primary" data-close="approvalQueue" hidden>Дуусгах</button>
+    </footer>
+  </dialog>
+  <dialog id="workDialog" aria-labelledby="workHeading" data-layout="compact">
+    <header class="work-header">
+      <div class="work-heading-group">
+        <span class="work-heading-icon"><svg class="icon" aria-hidden="true"><use href="#i-work"/></svg></span>
+        <h2 id="workHeading">My work</h2>
+      </div>
+      <button type="button" id="approvalOpen" lang="mn" aria-haspopup="dialog" hidden>Батлах засварууд <span id="approvalCount"></span></button>
+      <button type="button" class="icon-button work-close" data-close="workDialog" aria-label="Close My work" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="work-layout">
+      <section class="work-sidebar" aria-label="Corrections">
+        <div class="work-tabs" role="group" aria-label="Show corrections">
+          <button type="button" id="workActive" aria-pressed="true" autofocus>
+            <span>Needs action</span><span id="workActionCount" class="work-tab-count" hidden></span>
+          </button>
+          <button type="button" id="workHistory" aria-pressed="false">Sent &amp; done</button>
+        </div>
+        <div id="workItems"></div>
+        <button type="button" data-smart-sync>Revit Smart Sync</button>
+      </section>
+      <section class="work-main" aria-label="Correction conversation">
+        <button type="button" class="work-back" id="workBack">
+          <svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>Corrections
+        </button>
+        <div id="workDetail" tabindex="-1"></div>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="catalogDeleteDialog" aria-labelledby="catalogDeleteTitle" aria-describedby="catalogDeleteName catalogDeleteNote">
+    <form id="catalogDeleteForm">
+      <h2 id="catalogDeleteTitle"></h2>
+      <strong id="catalogDeleteName"></strong>
+      <p id="catalogDeleteNote"></p>
+      <p id="catalogDeleteError" role="alert"></p>
+      <div class="form-actions">
+        <button type="button" data-close="catalogDeleteDialog" autofocus>Cancel</button>
+        <button type="submit" class="danger" id="catalogDeleteSubmit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="deleteMarkupDialog" aria-labelledby="deleteMarkupHeading">
+    <form id="deleteMarkupForm">
+      <h2 id="deleteMarkupHeading">Delete markup?</h2>
+      <p id="deleteMarkupDescription"></p>
+      <p id="deleteMarkupEffect">This removes the markup and its correction from the drawing and My work.</p>
+      <p id="deleteMarkupError" role="alert"></p>
+      <div class="form-actions">
+        <button type="button" data-close="deleteMarkupDialog" autofocus>Cancel</button>
+        <button type="submit" class="danger">Delete markup</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="alert"></div>
+  <script type="module" src="/static/workspace.js"></script>
+</body>
+</html>

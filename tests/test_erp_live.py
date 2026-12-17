@@ -67,7 +67,7 @@ class LiveTest(unittest.TestCase):
     def test_edit_is_versioned_and_live(self):
         i=assign(self.ceo,self.doc,self.rev);payload={'version':0,'instruction':'Move door 3000 mm','shape':{'kind':'arrow','points':[{'x':.2,'y':.3},{'x':.4,'y':.5}]},'priority':'high'}
         url='/api/issues/'+i+'/markup'
-        self.assertEqual(self.emp.patch(url,json=payload).status_code,403)
+        self.assertEqual(self.other.patch(url,json=payload).status_code,403)
         with self.emp.websocket_connect(self.url,headers=self.head) as ws:
             self.receive(ws,'hello');self.receive(ws,'snapshot');r=self.ceo.patch(url,json=payload);self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['version'],1);self.assertEqual(self.receive(ws,'changes')['events'][0]['ref'],i);self.assertEqual(r.json()['history'][-1]['kind'],'markup_edited')
         self.assertEqual(self.ceo.patch(url,json=payload).status_code,409)

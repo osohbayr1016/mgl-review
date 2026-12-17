@@ -18,11 +18,28 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .service import ReviewService, uid, now
 from .drawing_qa import DrawingQA, compare_reports, csv_report, pdf_markups
 from .workflow import Conflict
+from . import sheet_reviews
+from .markup import image_bytes
 
 LOG=logging.getLogger("mgl_review")
 WEB=Path(__file__).resolve().parents[1]/'web'
+EMOJI=frozenset(row[0] for row in json.loads((WEB/'emoji.json').read_text(encoding='utf-8')))
+
+class SharedMarkup(BaseModel):
+    model_config = {'extra': 'forbid'}
+    instruction: str = Field(default='',max_length=4000)
+    shape: dict
+
+class NewSharedMarkup(SharedMarkup):
+    revision: str
+    page: int = Field(strict=True,ge=1)
+    image: str | None = Field(default=None,max_length=87384)
+
+class EditSharedMarkup(SharedMarkup):
+    version: int = Field(strict=True,ge=0)
 
 class Assignment(BaseModel):
+    image: str | None = Field(default=None,max_length=87384)
     revision: str
     page: int = Field(strict=True,ge=1)
     assignee: str
@@ -38,15 +55,43 @@ class EditMarkup(BaseModel):
     priority: str = 'normal'
     due: str | None = None
 
+class ExpectedVersion(BaseModel):
+    version: int = Field(strict=True,ge=0)
+
+class SheetReview(ExpectedVersion):
+    page: int = Field(strict=True, ge=1)
+    status: str
+    note: str = Field(default='', max_length=1000)
+
+class Reaction(ExpectedVersion):
+    target: str = Field(max_length=32)
+    emoji: str = Field(max_length=32)
+
+class RevitLink(ExpectedVersion):
+    target: dict[str,str] | None
+
 class Transition(BaseModel):
     version: int = Field(strict=True,ge=0)
     target: str
     evidence: str | None = None
     reason: str | None = Field(default=None,max_length=4000)
     attachment: str | None = None
+    note: str | None = Field(default=None,max_length=4000)
+
+class Mention(BaseModel):
+    id: str = Field(min_length=1, max_length=256)
+    start: int = Field(strict=True, ge=0, lt=4000)
 
 class Comment(BaseModel):
+    mentions: list[Mention] = Field(default_factory=list, max_length=20)
     text: str = Field(min_length=1,max_length=4000)
+
+class EditComment(Comment,ExpectedVersion):
+    text: str = Field(max_length=4000)
+
+class ScreenshotReply(Comment):
+    text: str = Field(default='', max_length=4000)
+    screenshot: str = Field(min_length=1, max_length=699052)
 
 class QADecision(BaseModel):
     version: int = Field(strict=True, ge=0)
@@ -88,7 +133,7 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         res.headers['X-Frame-Options']='DENY'
         res.headers['Permissions-Policy']='camera=(), microphone=(), geolocation=()'
         if public_origin:res.headers['Strict-Transport-Security']='max-age=31536000'
-        res.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        res.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:47821/mgl-review/ http://127.0.0.1:47824/mgl-review/ http://127.0.0.1:47827/mgl-review/; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         if res.status_code>=500:LOG.warning('request_failed method=%s status=%s elapsed_ms=%d',req.method,res.status_code,(time.monotonic()-start)*1000)
         return res
     for typ,code in [(PermissionError,403),(KeyError,404),(ValueError,400),(Conflict,409),(BridgeError,503),(Busy,429),(RenderFailure,503),(CapacityExceeded,507)]:
@@ -110,6 +155,10 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         with __import__('contextlib').closing(ReviewService(dbpath,initialize=False)) as s:return fn(s)
     @app.get('/')
     def home():return FileResponse(WEB/'workspace.html')
+    @app.get('/projects/{document}')
+    def project_page(document:str):
+        if not re.fullmatch('[a-f0-9]{32}',document):raise HTTPException(404)
+        return home()
     @app.get('/drawing-qa')
     def qa_page():return FileResponse(WEB/'drawing-qa.html')
     @app.get('/healthz')
@@ -124,16 +173,26 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
     @app.get('/api/auth/config')
     def config():return {'mode':'erp' if bridge else 'local'}
     @app.get('/api/auth/erp/start')
-    def start_sso(issue:str=""):
+    def start_sso(issue:str="",document:str=""):
         if not bridge:raise HTTPException(404)
         state=secrets.token_urlsafe(32);url=erp_launch+('&' if '?' in erp_launch else '?')+urlencode({'state':state,'redirect_uri':public_origin.rstrip('/')+'/api/auth/erp/callback'})
-        res=RedirectResponse(url,303);res.set_cookie('review_sso_state',state,httponly=True,secure=True,samesite='lax',max_age=300);res.set_cookie('review_sso_issue',issue if re.fullmatch('[a-f0-9]{32}',issue) else '',httponly=True,secure=True,samesite='lax',max_age=300);return res
+        res=RedirectResponse(url,303)
+        for key,value in (('state',state),('issue',issue),('document',document)):
+            res.set_cookie('review_sso_'+key,value if key=='state' or re.fullmatch('[a-f0-9]{32}',value) else '',httponly=True,secure=True,samesite='lax',max_age=300)
+        return res
     @app.get('/api/auth/erp/callback')
     def callback(req:Request,code:str,state:str):
         expected=req.cookies.get('review_sso_state','')
         if not bridge or not expected or len(code)>2048 or len(state)>128 or not secrets.compare_digest(expected.encode(),state.encode()):raise HTTPException(403,'Invalid SSO state')
         ref=bridge.redeem(code,state);bridge.identity(ref);token=sessions.issue(ref)
-        issue=req.cookies.get('review_sso_issue','');res=RedirectResponse('/?issue='+issue if re.fullmatch('[a-f0-9]{32}',issue) else '/',303);res.delete_cookie('review_sso_issue',secure=True,httponly=True,samesite='lax');res.delete_cookie('review_sso_state',secure=True,httponly=True,samesite='lax');res.set_cookie('review_session',token,httponly=True,secure=True,samesite='strict',max_age=28800);return res
+        document=req.cookies.get('review_sso_document','')
+        issue=req.cookies.get('review_sso_issue','')
+        path='/projects/'+document if re.fullmatch('[a-f0-9]{32}',document) else '/'
+        res=RedirectResponse(path+('?issue='+issue if re.fullmatch('[a-f0-9]{32}',issue) else ''),303)
+        for key in ('state','issue','document'):
+            res.delete_cookie('review_sso_'+key,secure=True,httponly=True,samesite='lax')
+        res.set_cookie('review_session',token,httponly=True,secure=True,samesite='strict',max_age=28800)
+        return res
     @app.post('/api/login')
     def login(body:dict,req:Request):
         if bridge:raise HTTPException(404)
@@ -153,12 +212,19 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
     def employees(a=Depends(actor)):return list(a.directory.values())
     @app.get('/api/documents')
     def documents(a=Depends(actor)):return with_store(lambda s:s.documents(a))
+    @app.delete('/api/documents/{doc}')
+    def delete_document(doc,body:ExpectedVersion,a=Depends(actor)):
+        if a.profile['role']!='reviewer':raise PermissionError('Reviewer required')
+        return with_store(lambda s:s.delete_document(doc,a,body.version))
     @app.get('/api/bootstrap')
     def bootstrap(a=Depends(actor)):
         profile={**a.profile,'projects':{k:sorted(v) for k,v in a.projects.items()} if a.projects is not None else None}
         return {'me':profile,'employees':list(a.directory.values()),'documents':with_store(lambda s:s.documents(a))}
+    @app.get('/api/revit/corrections')
+    def revit_corrections(after:str='',a=Depends(actor)):
+        return with_store(lambda s:s.revit_corrections(a,after))
     @app.get('/api/my-work')
-    def my_work(a=Depends(actor)):return with_store(lambda s:s.my_work(a))
+    def my_work(history: bool=False,a=Depends(actor)):return with_store(lambda s:s.my_work(a,history=history))
     @app.get('/api/documents/{doc}/workspace')
     def workspace(doc,revision:str|None=None,a=Depends(actor)):
         return with_store(lambda s:s.workspace(doc,a,revision))
@@ -167,6 +233,8 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         refs=req.query_params.getlist('id')
         if not 1<=len(refs)<=100 or any(not re.fullmatch('[a-f0-9]{32}',x) for x in refs):raise ValueError('Invalid issue ids')
         return with_store(lambda s:s.issue_delta(doc,a,refs))
+    @app.get('/api/documents/{doc}/mentionable')
+    def mentionable(doc,a=Depends(actor)):return with_store(lambda s:s.mentionable(doc,a))
     @app.get('/api/documents/{doc}/members')
     def members(doc,a=Depends(actor)):
         def read(s):
@@ -177,27 +245,99 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
     def revisions(doc,a=Depends(actor)):return with_store(lambda s:s.revisions(doc,a))
     @app.get('/api/documents/{doc}/issues')
     def issues(doc,a=Depends(actor)):return with_store(lambda s:s.issues(doc,a))
+    @app.get('/api/reviewers')
+    def reviewers(revision:str|None=None,a=Depends(actor)):
+        return with_store(lambda s:sheet_reviews.reviewers(s,a,revision))
+    @app.get('/api/revisions/{revision}/reviews')
+    def sheet_history(revision,page:int|None=None,before:int=2**53-1,a=Depends(actor)):
+        return with_store(lambda s:sheet_reviews.read(s,a,revision,page,before))
+    @app.put('/api/revisions/{revision}/reviews')
+    def review_sheet(revision,body:SheetReview,a=Depends(actor)):
+        return with_store(lambda s:sheet_reviews.record(s,a,revision,body))
+    @app.get('/api/revisions/{revision}/reactions')
+    def reactions(revision,a=Depends(actor)):
+        return with_store(lambda s:s.reactions(revision,a))
+    @app.put('/api/revisions/{revision}/reactions')
+    def react(revision,body:Reaction,a=Depends(actor)):
+        if body.emoji not in EMOJI and not (body.version and body.emoji==''):raise ValueError('Choose one emoji')
+        return with_store(lambda s:s.react(revision,a,body.target,body.emoji,body.version))
     @app.get('/api/issues/{issue}')
     def issue_view(issue,a=Depends(actor)):return with_store(lambda s:s.issue_view(issue,a))
+    @app.put('/api/issues/{issue}/revit')
+    def set_revit_target(issue,body:RevitLink,a=Depends(actor)):
+        return with_store(lambda s:s.set_revit_target(issue,a,body.version,body.target))
     @app.post('/api/documents/{doc}/issues')
     def assign(doc,body:Assignment,a=Depends(actor)):
         body=body.model_dump()
-        if a.profile['role']!='reviewer':raise PermissionError('Reviewer required')
         if a.directory.get(body.get('assignee'),{}).get('role')!='employee':raise ValueError('Employee required')
-        return with_store(lambda s:s.assign(doc,body['revision'],body['page'],a,body['assignee'],body['instruction'],body['shape'],body.get('priority','normal'),body.get('due')))
+        def persist(image=None):
+            return with_store(lambda s:s.assign(doc,body['revision'],body['page'],a,body['assignee'],body['instruction'],
+                body['shape'],body.get('priority','normal'),body.get('due'),image=image))
+        return persist_with_image(body['shape'],body['image'],a,persist)
+    def persist_with_image(shape,encoded,a,persist):
+        if shape.get('kind')!='image':return persist()
+        return persist_jpeg(image_bytes(encoded),a,persist)
+    def persist_jpeg(data,a,persist):
+        ident=uid();folder=root/'attachments';folder.mkdir(exist_ok=True);path=folder/ident
+        with user_budget.reserve(str(a),len(data)),budget.reserve(len(data)):
+            with path.open('xb') as dest:
+                dest.write(data)
+            try:return persist((ident,path))
+            except BaseException:path.unlink(missing_ok=True);raise
+    @app.get('/api/documents/{doc}/markups')
+    def markups(doc,req:Request,a=Depends(actor)):
+        refs=req.query_params.getlist('id')
+        if len(refs)>100 or any(not re.fullmatch('[a-f0-9]{32}',x) for x in refs):raise ValueError('Invalid markup ids')
+        return with_store(lambda s:s.markups(doc,a,refs))
+    @app.post('/api/documents/{doc}/markups')
+    def publish_markup(doc,body:NewSharedMarkup,a=Depends(actor)):
+        def persist(image=None):
+            return with_store(lambda s:s.create_markup(doc,a,body,image))
+        return persist_with_image(body.shape,body.image,a,persist)
+    @app.patch('/api/markups/{id}')
+    def change_markup(id,body:EditSharedMarkup,a=Depends(actor)):
+        return with_store(lambda s:s.change_markup(id,a,body.version,body))
+    @app.delete('/api/markups/{id}')
+    def remove_markup(id,body:ExpectedVersion,a=Depends(actor)):
+        return with_store(lambda s:s.change_markup(id,a,body.version))
+    @app.get('/api/markups/{id}/image')
+    def markup_image(id,a=Depends(actor)):
+        def lookup(s):
+            shape=json.loads(s.markup_row(id,a)['shape'])
+            if shape['kind']!='image':raise KeyError(id)
+            row=s.db.execute('SELECT path FROM attachments WHERE id=? AND issue=?',(shape['image'],id)).fetchone()
+            if not row:raise KeyError(id)
+            return row[0]
+        return FileResponse(with_store(lookup),media_type='image/jpeg',headers={'Cache-Control':'private, no-store'})
     @app.patch('/api/issues/{issue}/markup')
     def edit_markup(issue,body:EditMarkup,a=Depends(actor)):
-        if a.profile['role']!='reviewer':raise PermissionError('Reviewer required')
         return with_store(lambda s:s.edit(issue,a,body.version,body.instruction,body.shape,body.priority,body.due))
+    @app.delete('/api/issues/{issue}/markup')
+    def delete_markup(issue,body:ExpectedVersion,a=Depends(actor)):
+        if a.profile['role']!='reviewer':raise PermissionError('Reviewer required')
+        return with_store(lambda s:s.delete_markup(issue,a,body.version))
     @app.post('/api/issues/{issue}/transition')
     def transition(issue,body:Transition,a=Depends(actor)):
         if body.target in ('approved','revision_requested') and a.profile['role']!='reviewer':raise PermissionError('Reviewer required')
         if body.target in ('in_progress','pending_approval') and a.profile['role']!='employee':raise PermissionError('Employee required')
-        return with_store(lambda s:s.advance(issue,a,body.version,body.target,body.evidence,body.reason,body.attachment))
+        return with_store(lambda s:s.advance(issue,a,body.version,body.target,body.evidence,body.reason,body.attachment,body.note))
     @app.post('/api/issues/{issue}/comments')
-    def comment(issue,body:Comment,a=Depends(actor)):return with_store(lambda s:s.comment(issue,a,body.text))
+    def comment(issue,body:Comment,a=Depends(actor)):return with_store(lambda s:s.comment(issue,a,body.text,body.mentions))
+    @app.patch('/api/issues/{issue}/comments/{id}')
+    def edit_comment(issue,id,body:EditComment,a=Depends(actor)):
+        return with_store(lambda s:s.change_comment(issue,id,a,body.version,body.text,body.mentions))
+    @app.delete('/api/issues/{issue}/comments/{id}')
+    def delete_comment(issue,id,body:ExpectedVersion,a=Depends(actor)):
+        return with_store(lambda s:s.change_comment(issue,id,a,body.version,remove=True))
+    @app.post('/api/issues/{issue}/screenshots')
+    def screenshot_reply(issue,body:ScreenshotReply,a=Depends(actor)):
+        with_store(lambda s:s.issue_view(issue,a))
+        data=image_bytes(body.screenshot,max_bytes=512*1024,max_edge=1600)
+        def persist(image):
+            return with_store(lambda s:s.comment(issue,a,body.text,body.mentions,image=image))
+        return persist_jpeg(data,a,persist)
     @app.get('/api/notifications')
-    def notifications(a=Depends(actor)):return with_store(lambda s:s.notifications(a))
+    def notifications(details:bool=False,a=Depends(actor)):return with_store(lambda s:s.notifications(a,details=details))
     @app.post('/api/notifications/{key}/read')
     def read_notification(key,a=Depends(actor)):return with_store(lambda s:s.read_notification(a,key)) or {'ok':True}
     async def save_stream(req,path,maximum):
@@ -250,6 +390,12 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
     @app.get('/api/revisions/{rev}/manifest')
     def manifest(rev,a=Depends(actor)):
         r=with_store(lambda s:s.revision(rev,a));return FileResponse(r['manifest'],media_type='application/json')
+    @app.get('/api/revisions/{rev}/pick/{page}')
+    def pick(rev,page:int,x:float,y:float,tolerance:float,a=Depends(actor)):
+        r=with_store(lambda s:s.revision(rev,a))
+        if page<1 or not (0<=x<=1 and 0<=y<=1 and 0<tolerance<=24):
+            raise ValueError('Invalid sheet position')
+        return renderer.run('pick',r['original'],r['manifest'],page,x,y,tolerance)
     @app.get('/api/revisions/{rev}/search')
     def search(rev,q:str,a=Depends(actor)):
         if not 1<=len(q.strip())<=200:raise ValueError('Search term must be 1–200 characters')
@@ -283,7 +429,13 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
     def export(rev,a=Depends(actor)):
         def lookup(s):
             r=s.revision(rev,a)
-            return r,[i for i in s.issues(r['doc'],a) if i['revision_id']==rev]
+            items=[i for i in s.issues(r['doc'],a)+s.markups(r['doc'],a) if i['revision_id']==rev]
+            for item in items:
+                if item['shape'].get('image'):
+                    row=s.db.execute('SELECT path FROM attachments WHERE id=? AND issue=?',
+                        (item['shape']['image'],item['id'])).fetchone()
+                    if row:item['image_path']=row['path']
+            return r,items
         r,issues=with_store(lookup)
         return export_file(r, issues, 'review-markups.pdf')
 
@@ -358,12 +510,16 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
             except BaseException:path.unlink(missing_ok=True);raise
         return {'id':id,'name':name}
     @app.get('/api/issues/{issue}/attachments/{id}')
-    def download(issue,id,a=Depends(actor)):
+    def download(issue,id,inline:str|None=None,a=Depends(actor)):
         def lookup(s):
-            s.issue_view(issue,a);r=s.db.execute('SELECT * FROM attachments WHERE id=? AND issue=?',(id,issue)).fetchone()
+            item=s.issue_view(issue,a)
+            r=s.db.execute('SELECT * FROM visible_attachments WHERE id=? AND issue=?',(id,issue)).fetchone()
             if not r:raise KeyError(id)
-            return dict(r)
-        r=with_store(lookup);return FileResponse(r['path'],media_type='application/octet-stream',filename=r['name'])
+            image=item['shape'].get('image')==id or any(c['screenshot']==id for c in item['comments'])
+            return dict(r),image
+        r,image=with_store(lookup)
+        if image and inline is not None:return FileResponse(r['path'],media_type='image/jpeg')
+        return FileResponse(r['path'],media_type='application/octet-stream',filename=r['name'])
     @app.get('/api/documents/{doc}/changes')
     def journal(doc,after:int|None=None,a=Depends(actor)):
         if after is not None and after<0:raise ValueError('Invalid cursor')
@@ -373,9 +529,20 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         if public_origin and ws.headers.get('origin')!=public_origin.rstrip('/'):
             await ws.close(code=1008);return
         await hub.serve(ws,doc,resolve,with_store)
+    @app.get("/favicon.ico")
+    def favicon():
+        return FileResponse(WEB/'favicon.ico', media_type='image/x-icon')
+
     @app.get("/static/{name}")
     def static(name):
-        if name not in {"workspace.js","workspace.css","geometry.mjs","live.mjs",
+        if not re.fullmatch(r'reaction-emoji-(?:[0-9]|1[0-5])\.webp',name) and name not in {
+                        "workspace.js","workspace.css","geometry.mjs","live.mjs","reactions.mjs","sketch.mjs","emoji-glyphs.mjs","emoji.json","emoji.LICENSE.txt","reaction-emoji.LICENSE.txt",
+                        'markup-model.mjs', 'markup-geometry.mjs', 'markup-svg.mjs', 'markup-controls.mjs', 'polygon-clip.mjs',
+                        'page-scale.mjs', 'scale-dialog.mjs', 'assignee-search.mjs',
+                        "mgl-review.svg","plan.svg","apple-touch-icon.png","review-preview.png",
+                        "chatgpt-review.mjs","chatgpt-worker.mjs","pdf-pick.mjs","revit-pick.mjs","revit-title.mjs","revit-bridge.mjs","raster-pick.mjs",
+                        "approval-queue.mjs","approval-queue.css","reply-screenshot.mjs",
+                        "mentions.mjs","sheet-reviews.mjs","split-view.mjs","sheet-turn.mjs","revit-sync.mjs","revision-check.mjs","smart-sync.css",
                         "drawing-qa.mjs","drawing-qa.css"}:raise HTTPException(404)
         return FileResponse(WEB/name)
     return app

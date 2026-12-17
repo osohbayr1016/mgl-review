@@ -1,0 +1,18 @@
+{
+  "name": "mgl-review-team",
+  "main": "team-worker.mjs",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "AUTH_MODE": "erp" },
+  "durable_objects": { "bindings": [{ "name": "REVIEW_ROOMS", "class_name": "ReviewRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReviewRoom"] }],
+  "triggers": { "crons": ["* * * * *"] },
+  "services": [{ "binding": "ERP_AUTH", "service": "mgl-progress-api", "entrypoint": "ReviewAuth" }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "mgl-review-db",
+    "database_id": "3c9d7714-9c34-4c0f-8001-ecb089a5f63f",
+    "migrations_dir": "./migrations"
+  }]
+}

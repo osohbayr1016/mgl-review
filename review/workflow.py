@@ -33,6 +33,8 @@ class Issue:
     evidence_revision: str | None = None
     rejection_reason: str | None = None
     evidence_attachment: str | None = None
+    deleted_at: str | None = None
+    revit: dict[str,str] | None = None
     def __post_init__(self):
         if not all(isinstance(x, str) and x.strip() for x in (self.id,self.document_id,self.revision_id,self.instruction,self.assignee,self.reviewer)):
             raise ValueError('Missing issue identity or instruction')
@@ -51,6 +53,7 @@ class Event:
     evidence_revision: str | None = None
     evidence_attachment: str | None = None
     reason: str | None = None
+    note: str | None = None
     @property
     def idempotency_key(self):
         return f'{self.issue_id}:{self.version}'
@@ -58,7 +61,7 @@ class Event:
 class Conflict(ValueError): pass
 
 
-def transition(issue: Issue, actor: str, expected_version: int, target: Status, *, evidence_revision: str | None = None, rejection_reason: str | None = None, evidence_attachment: str | None = None) -> tuple[Issue, Event]:
+def transition(issue: Issue, actor: str, expected_version: int, target: Status, *, evidence_revision: str | None = None, rejection_reason: str | None = None, evidence_attachment: str | None = None, note: str | None = None) -> tuple[Issue, Event]:
     """Pure state transition. Persistence must CAS version and append event atomically.
 
     Caller must validate actor/project membership and evidence document ownership.
@@ -71,11 +74,21 @@ def transition(issue: Issue, actor: str, expected_version: int, target: Status, 
         (Status.PENDING, Status.APPROVED): issue.reviewer,
         (Status.PENDING, Status.REVISION): issue.reviewer,
     }
+    if target == Status.PENDING and note is not None:
+        if not isinstance(note, str) or not note.strip() or len(note.strip()) > 4000:
+            raise ValueError('Invalid completion note')
+        note = note.strip()
+        allowed[Status.OPEN, Status.PENDING] = issue.assignee
+        allowed[Status.REVISION, Status.PENDING] = issue.assignee
+    else:
+        note = None
     required = allowed.get((issue.status,target))
     if required is None: raise ValueError('Invalid transition')
     if actor != required: raise PermissionError('Actor cannot perform transition')
-    if target == Status.PENDING and ((not evidence_revision and not evidence_attachment) or (evidence_revision and evidence_attachment) or evidence_revision == issue.revision_id):
-        raise ValueError('Provide one corrected revision or supporting attachment')
+    if target == Status.PENDING and (
+            not (note or evidence_revision or evidence_attachment) or
+            (evidence_revision and evidence_attachment) or evidence_revision == issue.revision_id):
+        raise ValueError('Provide a completion note, corrected revision or supporting attachment')
     if target == Status.REVISION and not (rejection_reason or '').strip():
         raise ValueError('Rejection requires a reason')
     new = replace(issue,status=target,version=issue.version+1,
@@ -83,4 +96,4 @@ def transition(issue: Issue, actor: str, expected_version: int, target: Status, 
         rejection_reason=rejection_reason.strip() if target == Status.REVISION else None,
         evidence_attachment=evidence_attachment if target == Status.PENDING else issue.evidence_attachment)
     recipient = issue.reviewer if actor == issue.assignee else issue.assignee
-    return new, Event(issue.id,new.version,actor,issue.status,target,recipient,new.evidence_revision,new.evidence_attachment,new.rejection_reason)
+    return new, Event(issue.id,new.version,actor,issue.status,target,recipient,new.evidence_revision,new.evidence_attachment,new.rejection_reason,note)

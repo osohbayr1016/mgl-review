@@ -8,6 +8,13 @@ from urllib.parse import urlsplit
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS live_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,doc TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS live_doc_seq ON live_events(doc,seq);
+CREATE TABLE IF NOT EXISTS review_reactions(
+    revision TEXT NOT NULL REFERENCES revisions(id),target TEXT NOT NULL,actor TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version>0),emoji TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(revision,target,actor,version));
+CREATE TRIGGER IF NOT EXISTS live_reaction AFTER INSERT ON review_reactions BEGIN
+    INSERT INTO live_events(doc,kind,ref) SELECT doc,'reaction',id FROM revisions WHERE id=NEW.revision;
+END;
 CREATE TRIGGER IF NOT EXISTS live_issue_insert AFTER INSERT ON issues BEGIN INSERT INTO live_events(doc,kind,ref) VALUES(json_extract(NEW.body,'$.document_id'),'issue',NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS live_issue_update AFTER UPDATE ON issues BEGIN INSERT INTO live_events(doc,kind,ref) VALUES(json_extract(NEW.body,'$.document_id'),'issue',NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS live_comment AFTER INSERT ON comments BEGIN INSERT INTO live_events(doc,kind,ref) SELECT json_extract(body,'$.document_id'),'comment',NEW.issue FROM issues WHERE id=NEW.issue; END;
@@ -24,6 +31,18 @@ def changes(s,doc,actor,after):
         if len(rows)>100:return {'type':'snapshot','seq':head}
         return {'type':'changes','seq':rows[-1]['seq'] if rows else after,'events':rows}
     finally:s.db.rollback()
+
+def sketch(value):
+    if not isinstance(value,dict):return None
+    kind=value.get('kind');xy=value.get('xy');layer=value.get('layer');tick=value.get('tick')
+    if not isinstance(kind,str) or not kind.isascii() or not kind.isalpha() or len(kind)>16:return None
+    if not isinstance(xy,list) or not 2<=len(xy)<=96 or len(xy)%2:return None
+    if any(type(n)!=int or not 0<=n<=10000 for n in xy):return None
+    if layer!='base' or type(tick)!=int or not 0<=tick<2**53:return None
+    out=dict(kind=kind,xy=xy,layer=layer,tick=tick)
+    icon=value.get('icon')
+    if kind=='pin' and len(xy)==2 and type(icon)==int and 0<=icon<3972:out['icon']=icon
+    return out
 
 def presence(data):
     if not isinstance(data,dict) or data.get('type')!='presence':raise ValueError('Bad presence')
@@ -59,7 +78,8 @@ class LiveHub:
         if not origin or urlsplit(origin).netloc!=host or urlsplit(origin).scheme not in ('http','https'):
             await ws.close(code=1008);return
         try:
-            actor=await run_in_threadpool(resolve,ws);await run_in_threadpool(with_store,lambda s:s.require_member(doc,actor))
+            actor=await run_in_threadpool(resolve,ws)
+            await run_in_threadpool(with_store,lambda s:s.require_member(doc,actor))
             raw=ws.query_params.get('after');after=int(raw) if raw is not None else None
             if after is not None and after<0:raise ValueError('Bad cursor')
         except Exception:await ws.close(code=1008);return
@@ -84,7 +104,10 @@ class LiveHub:
                 if len(raw)>2048:await ws.close(code=1009);return
                 if time.monotonic()-last_presence<.05:continue
                 try:
-                    p=presence(json.loads(raw))
+                    message=json.loads(raw)
+                    p=presence(message)
+                    preview=sketch(message.get('sketch'))
+                    if preview:p['sketch']=preview
                     if p['revision'] not in validated_pages:
                         revision=await run_in_threadpool(with_store,lambda s:s.revision(p['revision'],actor))
                         if revision['doc']!=doc:raise ValueError('Wrong document')

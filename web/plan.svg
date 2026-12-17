@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1440 900" fill="none" stroke="#387695">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M0 40V0h40" stroke-width="1.5" opacity=".38"/>
+    </pattern>
+    <pattern id="steps" width="54" height="12" patternUnits="userSpaceOnUse">
+      <path d="M0 0h54" stroke-width="2"/>
+    </pattern>
+    <g id="door">
+      <path d="M0 0v-54A54 54 0 0 1 54 0"/>
+    </g>
+    <g id="bay">
+      <path stroke-width="5" d="M0 0h54m108 0h48v195h-36m-54 0H0"/>
+      <path d="M54 -3h108v6H54zM54 0h108m-54 -4v8M8 8h44v34H8z"/>
+      <use xlink:href="#door" transform="translate(174 195) scale(-1 1)"/>
+      <path fill="#387695" d="M203 -7h14V7h-14zM203 188h14v14h-14z"/>
+    </g>
+    <g id="wing">
+      <path stroke-dasharray="16 5 2 5" d="M-30 -90V595M210 -90V595M420 -90V595M-90 0h600M-90 195h600M-90 290h490M-90 485h490"/>
+      <path d="M-52 -56h494M-56 -60l8 8m254-8 8 8m202-8 8 8M-65 -18v530m-4-516 8 8m-8 187 8 8m-8 87 8 8m-8 187 8 8"/>
+      <use xlink:href="#bay"/>
+      <use xlink:href="#bay" x="210"/>
+      <use xlink:href="#bay" transform="translate(0 485) scale(1 -1)"/>
+      <path stroke-width="5" d="M420 195v95h-26m-54 0H210m135 0v195H210M0 485V0"/>
+      <use xlink:href="#door" transform="translate(340 290)"/>
+      <path fill="url(#steps)" d="M222 300h54v132h-54zM282 300h54v132h-54z"/>
+      <path d="M249 318v138h60V318m-6 8 6-8 6 8"/>
+    </g>
+  </defs>
+  <path fill="url(#grid)" stroke="none" d="M0 0h1440v900H0z"/>
+  <use xlink:href="#wing" transform="translate(-90 240) rotate(-12)"/>
+  <use xlink:href="#wing" transform="translate(1530 660) rotate(168)"/>
+</svg>

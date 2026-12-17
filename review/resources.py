@@ -232,11 +232,12 @@ class BoundedJSON:
         path=scope.get('path','')
         if scope['type']!='http' or scope.get('method') in ('GET','HEAD') or path=='/api/upload' or re.fullmatch(r'/api/issues/[^/]+/attachments',path):
             return await self.app(scope,receive,send)
+        limit=768*1024 if scope['method']=='POST' and re.fullmatch(r'/api/issues/[^/]+/screenshots',path) else self.limit
         body=bytearray()
         while True:
             msg=await receive()
             if msg['type']=='http.disconnect':return
-            if len(body)+len(msg.get('body',b''))>self.limit:
+            if len(body)+len(msg.get('body',b''))>limit:
                 return await JSONResponse({'detail':'Request too large'},413)(scope,receive,send)
             body.extend(msg.get('body',b''))
             if not msg.get('more_body',False):break

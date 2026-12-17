@@ -30,10 +30,12 @@ class Store:
             self.db.commit()
         except BaseException:
             self.db.rollback(); raise
-    def get(self,issue_id):
+    def get(self,issue_id,*,include_deleted=False):
         row=self.db.execute('SELECT body FROM issues WHERE id=?',(issue_id,)).fetchone()
         if row is None: raise KeyError(issue_id)
-        return decode_issue(row[0])
+        issue=decode_issue(row[0])
+        if issue.deleted_at and not include_deleted: raise KeyError(issue_id)
+        return issue
     def change(self,issue_id,actor,version,target,**kwargs):
         try:
             self.db.execute('BEGIN IMMEDIATE')

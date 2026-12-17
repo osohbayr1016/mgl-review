@@ -6,6 +6,20 @@ from reportlab.pdfgen import canvas
 from engine.tiles import prepare, render_tile, sha256, TILE
 
 class Tiles(unittest.TestCase):
+    def test_nonstandard_user_unit_keeps_tile_coordinates(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import NameObject, NumberObject, RectangleObject
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'scaled.pdf'
+            writer = PdfWriter()
+            page = writer.add_blank_page(width=600, height=800)
+            page.cropbox = RectangleObject([25, 100, 525, 700])
+            page.rotate(90)
+            page[NameObject('/UserUnit')] = NumberObject(3)
+            writer.write(path)
+            spec = prepare(path, Path(d) / 'assets', 1, lazy=True)['pages'][0]
+            self.assertEqual((spec['width'], spec['height'], spec['user_unit']), (600, 500, 3))
+
     def test_stitch_and_source(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); src=root/'test.pdf'; c=canvas.Canvas(str(src),pagesize=(800,630))

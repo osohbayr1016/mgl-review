@@ -1,0 +1,32 @@
+#workDialog .work-sidebar { grid-template-rows: auto minmax(0,1fr) auto; }
+.work-sidebar [data-smart-sync] { margin: 8px 14px 12px; font-weight: 600; }
+[data-smart-sync] { color: var(--accent-hover); }
+[data-smart-sync][data-connected="true"] { color: #12654a; background: #e2f6ee; border-color: #b4e5d3; }
+.sync-warning, [data-warning="true"] { color: #8c4807; background: #fff4de; padding: 7px 10px; border-radius: 8px; }
+.smart-dialog { width: min(520px, calc(100vw - 24px)); overflow-wrap: anywhere; }
+.smart-dialog p { margin: 10px 0; }
+.smart-dialog .form-actions, .smart-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.smart-row { margin: 12px 0; justify-content: space-between; }
+.smart-row > label { min-width: 0; flex: 1; margin: 0; }
+.smart-row h2 { margin: 0; align-self: center; }
+#syncPin { letter-spacing: .15em; }
+#syncMessage, #checkProgress { color: var(--accent-hover); font-weight: 600; }
+#checkInstruction, #photoIssue { max-height: 6em; overflow: auto; white-space: pre-wrap; }
+#photoDialog { width: min(680px,calc(100vw - 24px)); }
+#photoPreview { width: 100%; max-height: 48vh; object-fit: contain; background: var(--panel); }
+#revisionCheck { width: min(1020px, calc(100vw - 24px)); max-width: none; }
+#revisionCheck figure { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+#revisionCheck figcaption, #revisionCheck figcaption label { display: flex; gap: 8px; min-height: 52px; align-items: center; padding: 6px 10px; margin: 0; font-weight: 600; }
+#revisionCheck figcaption label { min-height: 0; padding: 0; flex: 1; min-width: 0; flex-wrap: wrap; }
+#revisionCheck figcaption select { flex: 1; min-width: 120px; }
+#checkBefore, #checkAfter { position: relative; margin: auto; width: fit-content; max-width: 100%; overflow: hidden; }
+#revisionCheck canvas { display: block; max-width: 100%; max-height: 43vh; width: auto; height: auto; }
+#revisionCheck figure span { position: absolute; transform: translate(-50%,-50%); width: 26px; height: 26px; border-radius: 50%; border: 2px solid #de482c; box-shadow: 0 0 0 2px white; }
+#checkOpen { margin-top: 8px; }
+#checkShow { margin-right: auto; }
+@media (max-width: 600px) {
+  .smart-dialog { padding: 14px; }
+  #revisionCheck canvas { max-height: 26vh; }
+  .smart-dialog button { font-size: 13px; }
+  #checkShow { flex-basis: 100%; }
+}

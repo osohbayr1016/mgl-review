@@ -7,6 +7,8 @@ web/assets/
 *.sqlite-*
 .env*
 .dev.vars
+.wrangler/
+cloud/dist/
 node_modules/
 local-data/
 accounts.local.json

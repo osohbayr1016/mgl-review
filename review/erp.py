@@ -68,11 +68,12 @@ def deliver_pending(service,bridge,public_origin,limit=100):
     """At-least-once delivery. ERP must dedupe by event_key atomically."""
     if not public_origin.startswith('https://'):raise ValueError('HTTPS review origin required')
     sent=0;failed=0
-    rows=service.db.execute("SELECT o.event_key,o.recipient,o.body FROM outbox o JOIN issues i ON i.id=json_extract(o.body,'$.issue_id') JOIN document_projects p ON p.doc=json_extract(i.body,'$.document_id') WHERE o.delivered=0 ORDER BY o.rowid LIMIT ?",(limit,)).fetchall()
+    rows=service.db.execute("SELECT o.event_key,o.recipient,o.body FROM outbox o JOIN issues i ON i.id=json_extract(o.body,'$.issue_id') JOIN document_projects p ON p.doc=json_extract(i.body,'$.document_id') JOIN active_documents d ON d.id=p.doc WHERE o.delivered=0 AND json_extract(i.body,'$.deleted_at') IS NULL ORDER BY o.rowid LIMIT ?",(limit,)).fetchall()
     for key,recipient,raw in rows:
         import json
-        event=json.loads(raw);issue=service.get(event['issue_id'])
-        project=service.db.execute('SELECT project FROM document_projects WHERE doc=?',(issue.document_id,)).fetchone()
+        event=json.loads(raw);issue=service.get(event['issue_id'],include_deleted=True)
+        if issue.deleted_at:continue
+        project=service.db.execute('SELECT project FROM document_projects p JOIN active_documents d ON d.id=p.doc WHERE doc=?',(issue.document_id,)).fetchone()
         if project is None:continue # never export local pilot data
         try:
             bridge.notify({'event_key':key,'recipient':recipient,'project':project[0],'status':event['after'],'kind':event.get('kind','status_changed'),'issue_id':issue.id,'url':public_origin.rstrip('/')+'/?issue='+issue.id})

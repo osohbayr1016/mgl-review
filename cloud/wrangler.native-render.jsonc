@@ -1,0 +1,23 @@
+{
+  "name": "mgl-review-native-render",
+  "main": "native-render-worker.mjs",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [{
+    "class_name": "NativeRaster",
+    "image": "./native-render/Dockerfile",
+    "image_build_context": "..",
+    "instance_type": "standard-2",
+    "max_instances": 2
+  }],
+  "durable_objects": { "bindings": [{ "name": "RASTER", "class_name": "NativeRaster" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NativeRaster"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "mgl-review-files" }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "mgl-review-db",
+    "database_id": "3c9d7714-9c34-4c0f-8001-ecb089a5f63f"
+  }],
+  "triggers": { "crons": ["* * * * *"] }
+}

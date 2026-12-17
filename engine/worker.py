@@ -16,6 +16,9 @@ def execute(job):
             result = None
         elif op == 'drawing_qa':
             result = analyze(*args)
+        elif op == 'pick':
+            from engine.pick import pick_bounds
+            result = pick_bounds(*args)
         else:
             from engine.tiles import MAX_PAGE_COUNT, prepare, tile_path, preview_path
             if op == 'prepare':

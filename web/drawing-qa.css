@@ -1,7 +1,7 @@
 :root { font: 16px/1.5 system-ui, sans-serif; color: #17263a; background: #f4f6f8; }
 body { margin: 0; }
-header { display: flex; gap: 1.5rem; align-items: baseline; background: #12253b; color: #fff; padding: 1rem 5vw; }
-header a { color: #d7e8fd; white-space: nowrap; }
+header { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; background: #12253b; color: #fff; padding: 1rem 5vw; }
+header a { display: inline-flex; align-items: center; gap: .5rem; color: #d7e8fd; white-space: nowrap; }
 h1, h2 { margin: 0; font-size: 1.25rem; }
 main { margin: 1.25rem auto; width: min(90vw, 1400px); }
 section + section { margin-top: 1rem; }
