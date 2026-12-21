@@ -255,6 +255,7 @@ export async function inspect(file, signal) {
 export async function manifest(id, stored, file) {
   if (active?.id !== id) {
     void active?.task?.destroy();
+    active?.tilePool?.close();
     pdfium?.close();
     active = { id, stored, file, task: null, pages: new Set(), limitedPages: new Map(),
       complexPages: new Map(), busy: 0 };
@@ -348,6 +349,7 @@ document.addEventListener('visibilitychange', () => {
     hiddenTimer = setTimeout(() => {
       if (!document.hidden) return;
       if (active?.renderedPage) void active.task?.destroy();
+      active?.tilePool?.close();
       pdfium?.close();
     }, 4000);
   } else runNext();
@@ -447,6 +449,109 @@ function rasterRegion(geometry, scale, clip) {
   const region = clip?.offset ? clip : { offset: [0, 0],
     width: Math.ceil(geometry.width * scale), height: Math.ceil(geometry.height * scale) };
   return { scale, region };
+}
+
+// Zoomed detail tiles render in a small pool of PDFium WASM workers, several
+// tile groups at once on separate cores and never on the page's main thread.
+// Overviews are PDFium renders too, so overview and detail look alike. PDF.js
+// still renders custom layer styles and any sheet PDFium declines.
+const tileWorkerCount = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1,
+  (navigator.deviceMemory ?? 8) >= 4 ? 3 : 1));
+const tileGroupsPerWorker = 64;
+const tileIdleClose = 60000;
+
+function tilePool(session) {
+  if (session.tilePool) return session.tilePool;
+  const slots = Array.from({ length: tileWorkerCount }, () => ({ worker: null, used: 0, busy: false, local: false }));
+  const queue = [];
+  let idle;
+  const local = () => session.file?.size === session.stored.bytes;
+  const retire = slot => { slot.worker?.terminate(); slot.worker = null; };
+  function run(slot, job) {
+    slot.busy = true;
+    // A fresh worker resets PDFium's read budget and picks up a local copy.
+    if (!slot.worker || slot.used >= tileGroupsPerWorker || slot.local !== local()) {
+      retire(slot);
+      slot.worker = new Worker(pdfiumURL, { type: 'module', name: 'MGL Review PDFium tiles' });
+      slot.used = 0;
+      slot.local = local();
+    }
+    slot.used++;
+    const worker = slot.worker;
+    let timer;
+    const finish = (error, pixels) => {
+      clearTimeout(timer);
+      worker.onmessage = worker.onerror = null;
+      slot.busy = false;
+      if (error) job.reject(error); else job.resolve(pixels);
+      pump();
+    };
+    timer = setTimeout(() => { retire(slot); finish(new PDFRenderLimit('alternate renderer time')); }, 20000);
+    worker.onerror = () => { retire(slot); finish(new PDFRenderLimit('alternate renderer availability')); };
+    worker.onmessage = ({ data }) => {
+      if (!data.error) return finish(null, data.pixels);
+      retire(slot);
+      finish(data.resource ? new PDFRenderLimit(data.resource) : Error(data.error));
+    };
+    const { id, stored, file } = session;
+    worker.postMessage({ ...job.request, source: { url: `/api/revisions/${encodeURIComponent(id)}/original`,
+      size: stored.bytes, pages: stored.total_pages, file: local() ? file : null } });
+  }
+  function pump() {
+    clearTimeout(idle);
+    for (const slot of slots) {
+      if (slot.busy) continue;
+      // Panning cancels queued tiles; a group already rendering finishes quickly.
+      for (let index = queue.length - 1; index >= 0; index--) {
+        if (!queue[index].signal.aborted) continue;
+        const [cancelled] = queue.splice(index, 1);
+        cancelled.reject(cancelled.signal.reason);
+      }
+      if (!queue.length) break;
+      const index = Math.max(0, queue.findIndex(job => job.foreground));
+      run(slot, queue.splice(index, 1)[0]);
+    }
+    if (!queue.length && slots.every(slot => !slot.busy)) idle = setTimeout(close, tileIdleClose);
+  }
+  function close() {
+    clearTimeout(idle);
+    for (const slot of slots) if (!slot.busy) retire(slot);
+    for (const job of queue.splice(0)) job.reject(new DOMException('PDF tiles stopped', 'AbortError'));
+  }
+  return session.tilePool = {
+    close,
+    render(request, foreground, signal) {
+      signal.throwIfAborted();
+      return new Promise((resolve, reject) => {
+        queue.push({ request, foreground, signal, resolve, reject });
+        pump();
+      });
+    }
+  };
+}
+
+// Render one tile region with the pool, from the stored sheet size.
+async function renderPooledRegion(session, page, canvas, scale, clip, foreground, signal) {
+  const entry = session.stored.prepared_pages?.find(([number]) => number === page);
+  if (!entry) throw Error('Sheet size unavailable');
+  if (!session.copyRequested && session.file?.size !== session.stored.bytes) {
+    session.copyRequested = true;
+    void downloadPDF(session.id, session.stored.bytes).then(copy => useLocalCopy(session, copy));
+  }
+  const request = { page, geometry: { width: entry[1], height: entry[2] }, scale, clip };
+  let pixels;
+  for (let attempt = 0; ; attempt++) {
+    try { pixels = await tilePool(session).render(request, foreground, signal); break; }
+    catch (error) {
+      // A fresh worker has a new read budget; retry that limit once.
+      if (attempt || !(error instanceof PDFRenderLimit) || error.resource !== 'PDF data') throw error;
+    }
+  }
+  signal.throwIfAborted();
+  canvas.width = clip.width;
+  canvas.height = clip.height;
+  canvas.getContext('2d', { alpha: false, willReadFrequently: true })
+    .putImageData(new ImageData(new Uint8ClampedArray(pixels), clip.width, clip.height), 0, 0);
 }
 
 async function renderWithPDFium(pdfiumFor, id, stored, file, page, geometry, canvas, scale, signal, clip) {
@@ -564,10 +669,24 @@ async function flushTiles(key, id, page, level, group) {
   const progress = group.some(job => job.progress) ? fraction => {
     for (const job of group) if (!job.signal.aborted) job.progress?.(fraction);
   } : undefined;
+  const withPdfjs = () => schedule(() => withPageRenderer(id, page, controller.signal,
+    draw => renderTileGroup(draw, level.scale, group, controller.signal), { tiles: true, foreground, progress }),
+  controller.signal, foreground);
+  const session = active?.id === id ? active : null;
   try {
-    await schedule(() => withPageRenderer(id, page, controller.signal,
-      draw => renderTileGroup(draw, level.scale, group, controller.signal), { tiles: true, foreground, progress }),
-    controller.signal, foreground);
+    if (session && !session.changes && !session.pdfjsTiles?.has(page)) {
+      try {
+        progress?.(0.02);
+        await renderTileGroup((canvas, scale, clip) =>
+          renderPooledRegion(session, page, canvas, scale, clip, foreground, controller.signal),
+        level.scale, group, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted || error?.name === 'AbortError') throw error;
+        // PDF.js renders any sheet PDFium declines, for the rest of this session.
+        (session.pdfjsTiles ??= new Set()).add(page);
+        await withPdfjs();
+      }
+    } else await withPdfjs();
     for (const job of group) {
       if (job.signal.aborted) job.reject(job.signal.reason);
       else job.resolve();

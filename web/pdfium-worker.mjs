@@ -98,13 +98,17 @@ function render({ page, geometry, scale, clip }) {
   if (!matrix) throw new RangeError('PDFium memory allocation failed');
   let bitmap;
   try {
-    if (!engine.FPDF_GetPageBoundingBox(pageHandle, matrix) ||
-        engine.FPDFPage_GetRotation(pageHandle) * 90 !== geometry.rotation) {
-      throw Error('PDFium sheet geometry does not match the review coordinates');
-    }
-    const [xMin, yMax, xMax, yMin] = pdfium.HEAPF32.subarray(matrix / 4, matrix / 4 + 4);
-    if (![xMin, yMin, xMax, yMax].every((value, index) => Math.abs(value - geometry.view[index]) < 0.02)) {
-      throw Error('PDFium sheet bounds do not match the review coordinates');
+    // Viewer tiles send only the stored sheet size; the scale check below
+    // still rejects a sheet whose proportions differ from the review geometry.
+    if (geometry.view) {
+      if (!engine.FPDF_GetPageBoundingBox(pageHandle, matrix) ||
+          engine.FPDFPage_GetRotation(pageHandle) * 90 !== geometry.rotation) {
+        throw Error('PDFium sheet geometry does not match the review coordinates');
+      }
+      const [xMin, yMax, xMax, yMin] = pdfium.HEAPF32.subarray(matrix / 4, matrix / 4 + 4);
+      if (![xMin, yMin, xMax, yMax].every((value, index) => Math.abs(value - geometry.view[index]) < 0.02)) {
+        throw Error('PDFium sheet bounds do not match the review coordinates');
+      }
     }
     const xScale = geometry.width * scale / engine.FPDF_GetPageWidthF(pageHandle);
     const yScale = geometry.height * scale / engine.FPDF_GetPageHeightF(pageHandle);

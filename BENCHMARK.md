@@ -852,3 +852,16 @@ Same workstation (20 logical processors, 32 GB RAM, Edge via Playwright 1.66.1).
 With fast preparation, the remaining time is mostly the uplink: the PDF plus the overview images.
 
 **Zoomed navigation** (`zoom-scroll-bench.mjs`, 24 sheets, 120 ms latency) is unchanged by this release: 5,849 ms cold and 5,694 ms warm, against 5,906 / 5,594 ms on the previous release and 10,321 / 10,254 ms on the original build.
+
+## PDFium worker pool for zoom tiles — 2026-12-21
+
+Same workstation. Run with `node cloud/zoom-scroll-bench.mjs .wrangler/free-plan-1221/pages/dist cloud/dist SHEETS 30000 LATENCY`. Baseline is the live release `b3a82a5d` (PDF.js detail tiles, one at a time on the main thread); candidate is the PDFium tile pool (3 workers on this machine). Each sheet is timed until its whole zoomed viewport is sharp. Single runs.
+
+| Sheets / latency | Build | Cold total | Warm total | Median per sheet | Original requests cold / warm |
+|---|---|---:|---:|---:|---:|
+| 24 / 120 ms | baseline | 5,931 ms | 5,570 ms | 233 ms | 4 / 0 |
+| 24 / 120 ms | candidate | 4,096 ms | 3,808 ms | 150 ms | 3 / 0 |
+| 12 / 40 ms | baseline | 3,174 ms | 2,861 ms | 233 ms | 4 / 0 |
+| 12 / 40 ms | candidate | 2,121 ms | 1,953 ms | 150 ms | 3 / 0 |
+
+Zoomed navigation is about a third faster, and the main thread no longer rasterizes tiles. Against the original server-renderer build (10,321 ms cold for 24 sheets) the total gain is about 60%. Not measured: smaller CPUs, real Revit sheets, and frame times during continuous panning.

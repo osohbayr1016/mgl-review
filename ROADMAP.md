@@ -777,3 +777,14 @@ Team Worker 2db70faa on 98d616d3 adds the private ReviewTasks.list entrypoint fo
   - The PDFium pool is sized by `hardwareConcurrency` and `deviceMemory`; low-memory devices use one worker.
   - Lossless WebP relies on Chromium; other browsers send PNG.
   - Not yet measured on a real 100+ MiB Revit set or a typical office PC and connection.
+
+## PDFium worker pool for zoom tiles — 2026-12-21
+
+- **Release.** Pages `db4664f6-…` over `b3a82a5d`, staged in `.wrangler/pdfium-tiles-1221/pages` (1,729 files). Production smoke 15/15. Viewer-only change: no Worker logic, migration or ERP change.
+- The owner chose PDFium (already in the app as C++ compiled to WASM) over adding Rust or Python. Python needs a paid server (Cloudflare Python Workers are in beta), and Rust WASM would not beat PDFium or the browser's native code on the measured bottleneck.
+- Detail tiles render in up to 3 PDFium WASM workers in parallel (`tilePool` in web/browser-pdf.mjs). Foreground tiles go first. Cancelled queued tiles are dropped, while a group already rendering finishes. Workers are recycled every 64 groups or when the local copy arrives, closed after 60 s idle or 4 s hidden, and closed when another drawing opens.
+- Tiles use the stored sheet size: `pdfium-worker.mjs` checks geometry against PDFium's own page and the proportion check, without waiting for PDF.js.
+- Custom layer styles and pages PDFium declines fall back to PDF.js for the session.
+- **Results.** Median zoomed sheet 233 → 150 ms; 24-sheet walk-through 5.9 → 4.1 s cold.
+- **Verification.** `npm test` 48/48, viewer tests 92/92, all 26 runnable Edge and Miniflare smokes passed.
+- **Limits.** Not yet measured for frame time while panning, or on low-core office PCs (they use 1–2 workers).
