@@ -1,6 +1,7 @@
 import { PDFDocument, PDFName, PDFHexString, PDFArray, PDFDict, PDFOperator, degrees } from './pdf-writer.mjs';
 import { rows } from './layer-model.mjs';
 import { isEmojiPin, inlineEmojiPin } from './reactions.mjs';
+import { taskShapes, taskSheets, markComment } from './markup-model.mjs';
 
 const name = PDFName.of;
 const text = PDFHexString.fromText;
@@ -28,12 +29,15 @@ async function overlay(items, spec, style, {shapeElement,signal}) {
   const svg = document.implementation.createDocument('http://www.w3.org/2000/svg','svg').documentElement;
   svg.setAttribute('viewBox','0 0 '+spec.width+' '+spec.height);
   svg.setAttribute('font-family','Segoe UI, sans-serif');
-  for (const {item,image,state} of items) {
+  for (const {item,image,state,instruction=item.instruction} of items) {
     const color = style.color || (state ? '#1e40af' : item.status === 'approved' ? '#15803d' : '#dc2626');
-    const mark = shapeElement(item.shape,color,item.instruction,spec,image ? await inlineImage(image,signal) : null,style.color,true,item.correction_number);
-    mark.setAttribute('opacity',style.opacity);
-    svg.append(mark);
-    if(isEmojiPin(item.shape))await inlineEmojiPin(mark,item.shape);
+    const source=image ? await inlineImage(image,signal) : null;
+    for(const [index,shape] of taskShapes(item.shape).entries()){
+      const mark = shapeElement(shape,color,markComment(shape,instruction,index),spec,source,style.color,true,item.correction_number);
+      mark.setAttribute('opacity',style.opacity);
+      svg.append(mark);
+      if(isEmojiPin(shape))await inlineEmojiPin(mark,shape);
+    }
   }
   const scale = Math.min(2,3072/Math.max(spec.width,spec.height),Math.sqrt(6000000/(spec.width*spec.height)));
   const canvas = document.createElement('canvas');
@@ -147,6 +151,8 @@ async function printSheets(urls,signal) {
 export async function outputLayers(options) {
   const {mode,styles,natives,nodes,items,id,manifest,title,pdf,signal,message} = options;
   const printing = mode === 'print';
+  const bySheet = items.flatMap(entry => entry.state ? [entry] : taskSheets(entry.item)
+    .map(item => ({...entry, item, page:item.page, image:item.shape.image ? entry.image : null})));
   const changes = natives.filter(n => n.ref).map(n => {
     const state = styles.get(n.id);
     return [n.ref,{visible:state[mode],opacity:state.opacity,color:state.color}];
@@ -192,7 +198,7 @@ export async function outputLayers(options) {
         }
       } else page = doc.getPage(spec.page-1);
       for (const node of markup) {
-        const list = items.filter(i => i.page === spec.page && i.layer === node.id);
+        const list = bySheet.filter(i => i.page === spec.page && i.layer === node.id);
         if (!list.length) continue;
         signal.throwIfAborted();
         const image = await overlay(list,spec,styles.get(node.id),options);

@@ -1,4 +1,5 @@
-import {reviewRegion} from './approval-queue.mjs';
+import {reviewRegion,reviewMarkers} from './approval-queue.mjs';
+import {taskSheets} from './markup-model.mjs';
 
 const number=(manifest,page)=>manifest.sheet_names?.[page]?.number?.trim().toUpperCase();
 const count=manifest=>manifest.total_pages??manifest.pages.length;
@@ -73,10 +74,7 @@ function compare(issue,before,after){
 function display(host,canvas,region){
   host.replaceChildren();
   if(!canvas)return;
-  const pin=document.createElement('span');
-  pin.style.left=100*(region.x-region.left)/region.size+'%';
-  pin.style.top=100*(region.y-region.top)/region.size+'%';
-  host.append(canvas,pin);
+  host.append(canvas,...reviewMarkers(region));
 }
 
 // A rolling pair of decoded previews per reader. Only text results survive a scan.
@@ -118,11 +116,11 @@ export function createRevisionCheck({$,state,load,manifest,showIssue,notify}){
   function update(s){
     const {rows}=s;
     const done=rows.filter(r=>r.summary).length;
-    progress.textContent=done+' / '+rows.length+' засвар шалгав · '+rows.filter(r=>r.changed).length+' хэсэгт ялгаа илэрсэн';
+    progress.textContent=done+' / '+rows.length+' хэсэг шалгав · '+rows.filter(r=>r.changed).length+' хэсэгт ялгаа илэрсэн';
   }
   function option(row){
     const i=row.issue;
-    row.option.textContent='#'+String(i.correction_number).padStart(2,'0')+' · '+i.instruction.slice(0,85)+(row.summary?' — '+row.summary:'');
+    row.option.textContent='#'+String(i.correction_number).padStart(2,'0')+' · Хуудас '+i.page+' · '+i.instruction.slice(0,85)+(row.summary?' — '+row.summary:'');
   }
   function result(s,row,pair){
     row.changed=pair?.result==='changed';
@@ -191,7 +189,7 @@ export function createRevisionCheck({$,state,load,manifest,showIssue,notify}){
     const cache=new Map();
     const versions=new Map(revisions.map((r,index)=>[r.id,revisions.length-index]));
     $('checkTitle').textContent='Хувилбар '+versions.get(target)+' · Өмнөх засваруудыг тулгах';
-    const rows=checks.map(issue=>({issue,version:versions.get(issue.revision_id),option:new Option()}));
+    const rows=checks.flatMap(taskSheets).map(issue=>({issue,version:versions.get(issue.revision_id),option:new Option()}));
     const s=current={target,rows,index:0,abort:new AbortController(),manifest:id=>{
       if(!cache.has(id))cache.set(id,manifest(id,s.abort.signal).catch(error=>{cache.delete(id);throw error;}));
       return cache.get(id);

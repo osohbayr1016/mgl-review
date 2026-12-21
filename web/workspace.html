@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>MGL Review | PDF Drawing Review</title>
-  <meta name="application-name" content="MGL Review">
+  <title>MGL Review Studio | PDF Drawing Review</title>
+  <meta name="application-name" content="MGL Review Studio">
   <meta name="description" content="Review engineering drawings with your team. Mark up PDFs, assign corrections and track revisions through approval.">
   <meta name="theme-color" content="#075581">
   <meta name="robots" content="noindex, nofollow">
@@ -13,19 +13,19 @@
   <link rel="icon" type="image/svg+xml" href="/static/mgl-review.svg" sizes="any">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="MGL Review">
+  <meta property="og:site_name" content="MGL Review Studio">
   <meta property="og:url" content="https://mgl-review.pages.dev/">
-  <meta property="og:title" content="MGL Review | PDF Drawing Review">
+  <meta property="og:title" content="MGL Review Studio | PDF Drawing Review">
   <meta property="og:description" content="Review engineering drawings with your team. Mark up PDFs, assign corrections and track revisions through approval.">
   <meta property="og:image" content="https://mgl-review.pages.dev/static/review-preview.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="MGL Review — PDF drawing review by MGL E&amp;C">
+  <meta property="og:image:alt" content="MGL Review Studio — PDF drawing review by MGL E&amp;C">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="MGL Review | PDF Drawing Review">
+  <meta name="twitter:title" content="MGL Review Studio | PDF Drawing Review">
   <meta name="twitter:description" content="Review engineering drawings with your team. Mark up PDFs, assign corrections and track revisions through approval.">
   <meta name="twitter:image" content="https://mgl-review.pages.dev/static/review-preview.png">
-  <meta name="twitter:image:alt" content="MGL Review — PDF drawing review by MGL E&amp;C">
+  <meta name="twitter:image:alt" content="MGL Review Studio — PDF drawing review by MGL E&amp;C">
   <link rel="stylesheet" href="/static/workspace.css">
   <link rel="stylesheet" href="/static/approval-queue.css">
   <link rel="stylesheet" href="/static/smart-sync.css">
@@ -118,10 +118,10 @@
   </svg>
 
   <div id="bootScreen" role="status">
-    <span class="sr-only">Loading MGL Review…</span>
+    <span class="sr-only">Loading MGL Review Studio…</span>
     <div class="app-header" aria-hidden="true">
       <img src="/static/mgl-review.svg" width="36" height="36" alt="">
-      <strong>MGL Review</strong><span class="skeleton"></span>
+      <strong>MGL Review Studio</strong><span class="skeleton"></span>
     </div>
     <div class="catalog-content" aria-hidden="true">
       <div class="skeleton"></div><div class="skeleton"></div>
@@ -132,9 +132,9 @@
   <main id="login" hidden>
     <section class="login-card" aria-labelledby="loginTitle">
       <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="/static/mgl-review.svg#mark"/></svg>
-      <h1 id="loginTitle">MGL <span>Review</span></h1>
+      <h1 id="loginTitle">MGL <span>Review Studio</span></h1>
       <div id="erpLogin" hidden>
-        <p id="erpLoginHelp">Use your MGL ERP account to access Review.</p>
+        <p id="erpLoginHelp">Sign in with your MGL ERP account.</p>
         <a id="erpSignIn" class="primary" aria-describedby="erpLoginHelp">Login with System</a>
       </div>
       <form id="loginForm" hidden>
@@ -143,14 +143,14 @@
         <button class="icon-button primary" aria-label="Sign in" title="Sign in"><svg class="icon" aria-hidden="true"><use href="#i-login"/></svg></button>
       </form>
       <p id="loginError" role="alert"></p>
-      <button type="button" id="retryEmbed" hidden>Reload Review</button>
+      <button type="button" id="retryEmbed" hidden>Reload MGL Review Studio</button>
     </section>
   </main>
 
   <div id="app" hidden>
     <header class="app-header">
-      <a class="brand-mark" href="/" aria-label="MGL Review home"><img src="/static/mgl-review.svg" width="36" height="36" alt=""></a>
-      <strong class="catalog-brand">MGL <span>Review</span></strong>
+      <a class="brand-mark" href="/" aria-label="MGL Review Studio home"><img src="/static/mgl-review.svg" width="36" height="36" alt=""></a>
+      <strong class="catalog-brand">MGL <span>Review Studio</span></strong>
       <a class="catalog-back" id="catalogBack" href="/" hidden>All PDFs</a>
       <div class="document-controls" id="documentControls" hidden>
         <svg class="icon file-icon" aria-hidden="true"><use href="#i-file"/></svg>
@@ -328,6 +328,7 @@
 
           <div id="drawingHint" hidden>
             <span id="drawingTip" role="status"></span>
+            <button type="button" id="taskDetails" hidden>Open task</button>
             <button type="button" id="useMeasurement" hidden>Calibrate from this line</button>
             <button type="button" id="finishPath">Finish</button>
             <button type="button" id="stopPath" aria-label="Cancel drawing">×</button>
@@ -428,6 +429,8 @@
       </section>
 
       <aside id="reviewPanel" class="side-panel review" aria-label="Corrections" data-view="list" tabindex="-1" hidden>
+        <div id="resizeReview" role="separator" tabindex="0" aria-label="Resize Corrections panel" aria-orientation="vertical"
+          aria-controls="reviewPanel" title="Drag to resize the panel. Double-click to reset."></div>
         <div class="panel-header">
           <button type="button" id="reviewBack" class="icon-button" aria-label="Back to corrections" title="Back to corrections" hidden><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
           <div id="reviewCount" class="correction-count"><strong>Corrections</strong><span id="issueCount" aria-label="Corrections"></span></div>
@@ -464,9 +467,16 @@
             <div id="chatFindings"></div>
           </section>
           <section id="reviewList" aria-label="Correction list">
-            <button id="addPin" type="button" class="primary" disabled title="Place a pin on the drawing (P)">
-              <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>Add pin
-            </button>
+            <div class="create-actions">
+              <select id="markupMode" aria-label="Group new markups">
+                <option value="task">One PDF task</option>
+                <option value="separate">Separate markups</option>
+              </select>
+              <button id="addPin" type="button" class="primary" disabled title="Place a pin on the drawing (P)">
+                <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>Add pin
+              </button>
+            </div>
+            <p class="meta" id="taskGuide">Draw on any sheet. Assign all markups to one person when you're done.</p>
             <div class="work-tabs markup-scope" role="group" aria-label="Markup scope">
               <button id="allMarkups" type="button" aria-pressed="true">All markups</button>
               <button id="myMarkups" type="button" aria-pressed="false">My markups</button>
@@ -494,10 +504,30 @@
               <button type="button" id="allDrafts" aria-controls="draftList"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>All drafts</button>
             </nav>
             <div id="draftContext" class="meta" hidden></div>
+            <div id="draftVisibility" role="status" aria-atomic="true">
+              <strong id="draftStatus"></strong>
+              <span id="draftHint"></span>
+            </div>
+            <button type="button" id="makeTask" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add markups to this task</button>
+            <section id="taskDraft" hidden aria-label="Task markups">
+              <div class="task-summary">
+                <span class="task-total"><svg class="icon" aria-hidden="true"><use href="#i-pages"/></svg><span id="taskCount" role="status"></span></span>
+                <button type="button" id="taskOptions" aria-expanded="false" aria-controls="taskMarks taskTools objectControls taskPriority taskDeadline cancelDraft" title="Markups, notes, priority and deadline">Options<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+              </div>
+              <div id="taskTools"><strong>Markups</strong><button type="button" id="moreMarks">+ Add pin</button></div>
+              <div id="taskMarks" class="task-marks"></div>
+              <div id="markNoteField" hidden>
+                <div class="mark-note-heading">
+                  <label for="markNote">Markup note</label>
+                  <select id="markPicker" aria-label="Choose a markup on this sheet"></select>
+                </div>
+                <textarea id="markNote" rows="2" maxlength="1000" placeholder="Note for this markup only (optional)" aria-describedby="markPicker"></textarea>
+              </div>
+            </section>
             <form id="assignForm">
-              <label class="draft-field"><span>Markup comment</span><textarea id="instruction" aria-label="Instruction" required maxlength="4000"></textarea></label>
+              <label class="draft-field"><span id="instructionLabel">Markup comment</span><textarea id="instruction" aria-label="Instruction" required maxlength="4000"></textarea></label>
               <div id="assigneeField" class="draft-field" hidden>
-                <span id="assigneeLabel">Add people</span>
+                <div class="assignee-heading"><span id="assigneeLabel">Add people</span><small id="suggestedPerson" hidden title="From Гүйцэтгэсэн on the drawing">Suggested</small></div>
                 <div id="assigneePicker" class="assignee-picker">
                   <button id="assignee" class="assignee-trigger" type="button" aria-labelledby="assigneeLabel" aria-describedby="assigneeValue assigneeHelp"
                     aria-expanded="false" aria-controls="assigneeMenu" disabled>
@@ -513,10 +543,10 @@
                 </div>
                 <small id="assigneeHelp" class="meta">The person you assign can edit this markup and its comment.</small>
               </div>
-              <label class="icon-field" title="Priority"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>Priority<select id="priority" aria-label="Priority"><option>normal</option><option>low</option><option>high</option><option>urgent</option></select></label>
-              <label class="icon-field" title="Deadline"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>Deadline<input id="due" type="date" aria-label="Deadline"></label>
+              <label id="taskPriority" class="icon-field" title="Priority"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>Priority<select id="priority" aria-label="Priority"><option>normal</option><option>low</option><option>high</option><option>urgent</option></select></label>
+              <label id="taskDeadline" class="icon-field" title="Deadline"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>Deadline<input id="due" type="date" aria-label="Deadline"></label>
               <div class="form-actions">
-                <button id="assignSubmit" class="icon-button primary assign-action" aria-label="Assign correction"><svg class="icon" aria-hidden="true"><use href="#i-assign"/></svg>Assign correction</button>
+                <button id="assignSubmit" class="icon-button primary assign-action" aria-label="Assign correction" aria-describedby="draftVisibility"><svg class="icon" aria-hidden="true"><use href="#i-assign"/></svg>Assign correction</button>
                 <button type="button" id="cancelDraft" class="icon-button" aria-label="Cancel draft" title="Cancel draft"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
               </div>
               <div id="objectControls">
@@ -894,7 +924,7 @@
       <p id="deleteMarkupError" role="alert"></p>
       <div class="form-actions">
         <button type="button" data-close="deleteMarkupDialog" autofocus>Cancel</button>
-        <button type="submit" class="danger">Delete markup</button>
+        <button type="submit" id="confirmDeleteMarkup" class="danger">Delete markup</button>
       </div>
     </form>
   </dialog>

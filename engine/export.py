@@ -214,7 +214,11 @@ def reference(item):
 def export_pdf(source,target,issues):
     if Path(source).stat().st_size>MAX_EXPORT_BYTES:raise ValueError('Vector export currently limited to 100 MiB; download original for larger files')
     groups=defaultdict(list)
-    for i in issues:groups[i['page']].append(i)
+    for i in issues:
+        groups[i['page']].append(i)
+        for shape in i['shape'].get('additional', []):
+            page=shape.get('page',i['page'])
+            groups[page].append({**i,'page':page,'shape':shape})
     reader=PdfReader(source)
     if reader.is_encrypted:raise ValueError('Encrypted export unsupported')
     writer=PdfWriter(clone_from=reader)
@@ -225,7 +229,8 @@ def export_pdf(source,target,issues):
             (x,y),corners=draw(c,i,w,h);a,b,d,e,tx,ty=ctm;px=a*x+d*y+tx;py=b*x+e*y+ty
             shape=i['shape'];label=shape.get('label') or ''
             note=f"{reference(i)} | {i['status']} | {i.get('author') or i.get('assignee','')}\n{i['instruction']}"
-            notes.append(Text(rect=(px,py,px+10,py+10),text=note+('\n'+label if label else ''),flags=0))
+            contents='\n'.join(filter(None,(note,label,shape.get('note'))))
+            notes.append(Text(rect=(px,py,px+10,py+10),text=contents,flags=0))
             if shape['kind']=='bookmark':writer.add_outline_item(label or i['instruction'][:100],n-1)
             if shape['kind'] in ('hyperlink','region'):
                 xs,ys=zip(*[(a*u+d*v+tx,b*u+e*v+ty) for u,v in corners])

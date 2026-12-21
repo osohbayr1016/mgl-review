@@ -1,6 +1,24 @@
 export function forward(x,y,w,h,r){switch(r){case 90:return [h-y,x];case 180:return [w-x,h-y];case 270:return [y,w-x];default:return [x,y];}}
 export function inverse(x,y,w,h,r){switch(r){case 90:return [y,h-x];case 180:return [w-x,h-y];case 270:return [w-y,x];default:return [x,y];}}
 export function dimensions(w,h,r){return r%180?[h,w]:[w,h];}
+
+// Each step ends at a point on the source or destination sheet. Keep even
+// the longest trip bounded, with a separate close-up after the scroll.
+export function markupSteps(start, end, fit, pages) {
+  if (!pages) return [{ point: 'mark', zoom: end, ms: 320 }];
+  const overview = Math.max(.05, Math.min(start, fit, end));
+  const steps = [];
+  if (overview < start * .98) steps.push({ point: 'source', zoom: overview, ms: 150 });
+  steps.push({ point: 'sheet', zoom: overview, ms: Math.min(380, 220 + 45 * Math.log2(pages)) });
+  steps.push({ point: 'mark', zoom: end, ms: 260 });
+  return steps;
+}
+
+export function markupFrame(start, step, elapsed) {
+  const t = Math.min(1, Math.max(0, elapsed / step.ms));
+  const progress = t * t * (3 - 2 * t);
+  return { zoom: t === 1 ? step.zoom : start * (step.zoom / start) ** progress, progress };
+}
 export function pageBounds(rect,w,h,r){const p=[[rect.left,rect.top],[rect.right,rect.top],[rect.left,rect.bottom],[rect.right,rect.bottom]].map(([x,y])=>inverse(x,y,w,h,r));return {left:Math.max(0,Math.min(...p.map(p=>p[0]))),right:Math.min(w,Math.max(...p.map(p=>p[0]))),top:Math.max(0,Math.min(...p.map(p=>p[1]))),bottom:Math.min(h,Math.max(...p.map(p=>p[1])))};}
 
 // Distances use physical page axes, not normalized coordinate distance.

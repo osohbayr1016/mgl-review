@@ -20,6 +20,34 @@ export function compareAssigneeNames(a, b) {
   return compareNames(a.givenName, b.givenName) || compareNames(a.name, b.name);
 }
 
+// Automatic selection can share the drawing. Keep the picker's fuzzy search,
+// transliterations and result limit out of this decision.
+function printedName(value) {
+  return value.normalize('NFKC').toLowerCase().replace(/[\u00ad\u200b-\u200f\ufeff]/g, '')
+    .replace(/[‐‑‒–—−]/gu, '-').replace(/\s*-\s*/gu, '-')
+    .replace(/\s*\.\s*/gu, '.').replace(/\s+/gu, ' ').trim();
+}
+
+export function matchPerformer(value, people) {
+  const printed = printedName(value || '').replaceAll('-', ' ');
+  if (printed.length > 100 || !/\p{L}.*\p{L}/u.test(printed)) return;
+  let found;
+  for (const person of people) {
+    if (!person.name) continue;
+    const name = printedName(person.name);
+    const parts = /^([\p{L}-]+)[. ](.+)$/u.exec(name);
+    const forms = [name];
+    if (parts) {
+      const initial = [...parts[1]][0], given = parts[2];
+      forms.push(given, initial+'.'+given, initial+' '+given, given+' '+initial+'.', given+' '+initial);
+    }
+    if (!forms.some(form => form.replaceAll('-', ' ') === printed)) continue;
+    if (found && found.id !== person.id) return;
+    found = person;
+  }
+  return found;
+}
+
 function searchForms(value) {
   const original = value.normalize('NFKC').toLowerCase().replace(/[’']/gu, '')
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();

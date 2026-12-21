@@ -10,6 +10,7 @@ import pypdfium2 as pdfium
 
 from engine.sheet_names import Cell, identify, sheet_name
 from engine.tiles import prepare
+from performer_pdf import drawing
 
 
 def document(draw):
@@ -21,6 +22,17 @@ def document(draw):
 
 
 class SheetNames(unittest.TestCase):
+    def test_local_performer_is_independent_of_drawing_number(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp, 'stamp.pdf')
+            try:
+                source.write_bytes(drawing())
+            except FileNotFoundError as exc:
+                self.skipTest(str(exc))
+            result = prepare(source, Path(temp, 'assets'), 5, lazy=True)
+        self.assertEqual(result['performers'], {
+            '1': 'Б.Өсөхбаяр', '2': 'А.Үйлст', '4': 'Н.Бат', '5': 'Ц.Дөлгөөн'})
+
     def test_local_manifest_keeps_original_ordinals_and_duplicate_codes(self):
         def draw(c):
             for code, title in [('A-101', 'First Floor Plan'), ('A-102', 'Roof Plan'), ('A-101', 'Details')]:

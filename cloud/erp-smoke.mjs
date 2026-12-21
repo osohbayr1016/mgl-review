@@ -126,7 +126,14 @@ try {
   const login = page.getByRole('main');
   const loginLink = login.getByRole('link', { name: 'Login with System', exact: true });
   await loginLink.waitFor();
-  assert.match(await page.title(), /^MGL Review .*PDF Drawing Review$/);
+  const product = 'MGL Review Studio';
+  assert.equal(await page.title(), product + ' | PDF Drawing Review');
+  for (const selector of ['[name=application-name]', '[property="og:site_name"]']) {
+    assert.equal(await page.locator('meta' + selector).getAttribute('content'), product);
+  }
+  for (const selector of ['[property="og:title"]', '[name="twitter:title"]']) {
+    assert.equal(await page.locator('meta' + selector).getAttribute('content'), await page.title());
+  }
   assert.equal(await page.locator('meta[name=robots]').getAttribute('content'), 'noindex, nofollow');
   assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), review + '/');
   assert.equal(await login.locator('.brand-mark use').evaluate(mark => mark.getBBox().width), 64);
@@ -138,14 +145,15 @@ try {
     assert.match(asset.headers()['content-type'], type, path);
   }
   console.log('PASS sign-in logo, private workspace metadata and public brand assets');
-  assert.equal(await login.getByRole('heading', { name: 'MGL Review', exact: true }).isVisible(), true);
-  assert.equal(await login.getByText('Use your MGL ERP account to access Review.').isVisible(), true);
+  assert.equal(await login.getByRole('heading', { name: product, exact: true }).isVisible(), true);
+  assert.equal(await login.getByText('Sign in with your MGL ERP account.').isVisible(), true);
   assert.equal(await login.locator('svg:visible').count(), 1);
   assert.equal(await login.locator('a[href]:visible, button:visible, input:visible').count(), 1);
   assert.equal(await loginLink.getAttribute('href'), '/api/auth/erp/start');
   await loginLink.click();
   await page.waitForURL(`${erp}/login`, { timeout: 30000 });
   await page.locator('input[type=password]').waitFor({ timeout: 15000 });
+  await page.getByRole('heading', { name: product, exact: true }).waitFor();
 
   const mobile = await browser.newContext({ baseURL: review, viewport: { width: 390, height: 840 }, isMobile: true, hasTouch: true });
   const mobilePage = await mobile.newPage();
@@ -154,6 +162,7 @@ try {
   const mobileLogin = mobilePage.getByRole('main');
   const mobileLink = mobileLogin.getByRole('link', { name: 'Login with System', exact: true });
   await mobileLink.waitFor();
+  assert.equal(await mobileLogin.getByRole('heading', { name: product, exact: true }).isVisible(), true);
   assert.equal(await mobileLogin.locator('svg:visible').count(), 1);
   assert.equal(await mobileLogin.locator('a[href]:visible, button:visible, input:visible').count(), 1);
   assert.equal(await mobileLink.getAttribute('href'), `/api/auth/erp/start?issue=${issue}`);
@@ -166,6 +175,7 @@ try {
   assert.equal(startResponse.status(), 303);
   assert.match((await startResponse.headerValue('set-cookie')) ?? '', new RegExp(`\\.${issue};`));
   await mobilePage.waitForURL(`${erp}/login`, { timeout: 30000 });
+  await mobilePage.getByRole('heading', { name: product, exact: true }).waitFor();
   await mobile.close();
   console.log('PASS single-action Review sign-in on desktop and mobile, keyboard navigation, and drawing link handoff into ERP');
 

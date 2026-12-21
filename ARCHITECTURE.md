@@ -461,3 +461,51 @@ The viewer can open a single matching title without an indexed number. When prin
 The PDF picker and correction actions use web/revit-bridge.mjs for the three fixed loopback ports, error codes and setup dialog. A failed connection can mean Revit is closed, the add-in is absent or browser access is restricted. Offer installation and year-specific launch together. A known permission denial gets site settings guidance. An older endpoint rejecting the sheets command gets update instructions. A responding bridge with no saved model, an empty sheet list, a different model or a busy Revit gets action-specific guidance.
 
 The hosted download uses the existing authenticated ZIP route on demand. A session failure or non-ZIP response keeps the guide open for recovery. The local FastAPI pilot serves the module and directs employees to hosted Review for the installer. Neither the PDF nor the model digest supplies an RVT path. Employees select the saved project in Revit. The picker keeps the selected point during the bounded wait, while linked corrections require a retry and a fresh check of the shared target. No background install, automatic model loading or change to Smart Sync pairing.
+
+## Default assignee from Гүйцэтгэсэн — 2026-12-18
+
+On tool selection or finding preview, the hosted viewer reuses the authorized PDF.js label reader for the physical sheet. It looks along the printed Гүйцэтгэсэн baseline in the bottom 30% of the page, allowing for an empty signature column. A printed drawing number is optional. The sheet shares one lookup and caches its result until the revision changes. The local pilot records optional page-keyed `performers` in new manifests during the existing PDFium indexing pass.
+
+Match complete names, given names and given names with a surname initial against the eligible Add people list. Require exactly one account. Keep transliteration and approximate matching in manual search. Empty rows, ambiguity and unreadable text leave the field optional. The draft remembers changes including No assignee. A delayed read cannot replace a manual choice, an edit to a published markup or a different sheet's selection. Imported findings ignore recipient fields from the reply. Only the reviewer's explicit submission can create a correction, notify its recipient or share the drawing.
+
+## Sidebar markup navigation — 2026-12-18
+
+The issue list starts from the authorized shape while the conversation loads. The detail response opens the panel without recentering a second time. Draft list navigation reuses the same path. Deep links, ordinary page controls and following a collaborator keep their existing navigation behavior.
+
+The viewer uses one cancellable animation frame loop for explicit sheet scrolling and markup navigation. On the same sheet it interpolates zoom and the point's remaining screen offset together for 320 ms. A change of sheet can first widen the view for 150 ms. Scroll time increases with sheet distance from 220 to 380 ms, then the close-up takes 260 ms. The drawing and its annotations share one zoom. Offsets come from the rotated stage after layout. In single-page mode the other sheets are visible only during transit.
+
+The destination receives priority for its prepared image. Passing sheets reuse loaded images or thumbnails under normal layer visibility. Detail resumes after motion. Intermediate positions stay out of live presence. Pointer, wheel and viewer keyboard input can stop motion at the visible sheet. Reduced motion bypasses the animation.
+
+## MGL Review Studio — 2026-12-18
+
+The product name is MGL Review Studio. The workspace uses the application-name metadata for catalog, drawing and folder tab titles. The ERP handoff retains its existing link text, Login with System. The review action, stable host, authentication messages, storage keys and API headers keep their original meanings. Instructions referring to Add-Ins → MGL Review identify the actual Revit ribbon panel in the existing installer.
+
+## Multiple markups in one task — 2026-12-18
+
+One PDF task is the default drawing mode when an eligible recipient is available. Drawing with a normal tool starts or continues the current task across sheets. One tab stores one form per task ID, scoped to the signed-in account and immutable revision. The first sheet supplies the optional performer suggestion. Changing sheets preserves that choice. Each sheet retains its own editable objects, labels, selection and undo history. Empty sheets can show the shared form without an editable selection. One task occupies one draft picker entry. Separate markups remains available for independent work, including members who cannot assign a task. Existing assignments and imported suggestions stay separate unless explicitly edited.
+
+The assignment stores a primary shape with a flat `shape.additional` array. Each part carries a one-based `page` in the same PDF revision. Older marks inherit the issue page. A region's `sheet` remains its navigation destination. Both servers validate placement and destination. The issue page and anchor follow the primary mark, including when an edit removes the last mark on the original sheet. An edit reducing a task to one mark retains an explicit empty array. Older clients omitting the task or primary page fields on edit must refresh. A task supports up to 500 marks within the existing request budget and one authorized image as its primary mark. Standalone markups reject nested shapes.
+
+The one issue owns its layer, reviewer, recipient, deadline, number, discussion and workflow. A creation writes one assignment event. Each rendered shape carries that correction number. My work and detailed notifications include per-page counts for grouped marks. Navigation fits the combined rotated bounds of a single sheet or a chosen mark. Approval can switch between affected sheets under the same decision. Revision checks compare one affected sheet at a time. Browser layer output and local vector export place each mark on its own sheet.
+
+## Draft visibility on the sheet — 2026-12-18
+
+Each visible editable draft has a screen label. A new mark reads **Not published**. A local edit of an existing mark reads **Unsaved edit**. The editor names the current save or assignment action. Its status changes to **Saving…** during the request. The sheet keeps the label until the draft leaves the editor's data after confirmation or removal. A refused request preserves the draft.
+
+The label sits alongside the sheet face outside the SVG. It follows the rendered bounds and ignores pointer events. The drawing, layer output, print and screenshot content omit this label. Imported proposals use **Draft** with their finding number in the preview itself. Existing presence rules still allow a temporary sketch and a cursor labelled Draft. Free text and attachments stay local until submission.
+
+## Compact task editor — 2026-12-18
+
+New PDF task drafts show a sheet and markup count, instructions, recipient and one primary action. Options reveals the individual marks, labels, quick comments, schedule, discard and object controls. The same form owns the values in both views. The sheet buttons and individual mark controls are built only while Options is open. Each new task starts collapsed and retains the chosen view while moving between its sheets. Text and destination tools expose their inputs directly. The header shows draft or save state and the form retains the PDF sharing warning when applicable. Independent drafts, imported suggestions and My work use their existing controls.
+
+## Individual notes in a PDF task — 2026-12-18
+
+Each task member, including the first shape, can carry an optional multiline `note` of up to 1,000 characters. The shared assignment and the local API validate the note as part of the existing shape JSON. Drawing text and emoji keep their own `label`. Earlier short labels on ordinary marks are editable as notes. A cloud shows its own note in the drawing preview. Other tools keep their existing appearance. The full text wraps in the active sheet's list. Local PDF export includes the individual note in its annotation contents.
+
+The note field and sheet-local picker follow the selected draft ID. Selection of a published mark on the drawing highlights its row, and Edit task opens that mark. The task retains one shared instruction, assignee, notification and version. Session storage holds unsubmitted notes with the rest of the draft. The live sketch channel still omits free text. Local storage remembers the list height limit and desktop panel width. Drag either handle or use the arrow keys. Double-click restores automatic sizing.
+
+## Removing a published mark — 2026-12-18
+
+An assignment's original creator is the actor on its version-zero event. The PDF owner remains its reviewer. With current drawing access, the creator can withdraw their own open assignment even when someone else owns the drawing. This permission adds no general edit or approval rights. Existing reviewer permissions, standalone markup ownership and layer locks still apply.
+
+`DELETE /api/issues/{id}/task-mark` accepts the expected version and a zero-based index in the stored task. Sheet rows translate their local position to that index. The server removes one unlocked member of an open multi-mark task for its creator or reviewer. It resolves inherited pages before promoting a new primary and records the same versioned edit, history and notification as a markup update. It rejects stale versions and attempts to remove the last mark. The separate whole-task action uses the existing soft deletion endpoint and an explicit confirmation. With multiple marks, the canvas trash and Delete shortcut require a specific selection.

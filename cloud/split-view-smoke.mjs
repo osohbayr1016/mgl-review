@@ -187,6 +187,10 @@ try{
  const thumb=page.locator('#pageList .sheet-preview').first();
  const [[red,green,blue]]=await samples(thumb,[.25],true);
  assert.ok(red>200&&green<110&&blue<110,'red reference square should move to the upper quarter of the thumbnail');
+ assert.deepEqual(ranges,[]);
+ // Selecting a drawing tool reads the performer on the primary sheet.
+ // Keep this request separate from the subsequent split-view checks.
+ const performerRead=page.waitForRequest('**/revisions/'+r+'/original');
  await page.locator('[data-tool="arrow"]').click();
  const rotated=await $('overlay').boundingBox();
  await page.mouse.move(rotated.x+.3*rotated.width,rotated.y+.2*rotated.height);
@@ -201,7 +205,13 @@ try{
  for(const [i,[x,y]] of [[.2,.7],[.6,.3]].entries()){
   assert.ok(Math.abs(points[i].x-x)<.004&&Math.abs(points[i].y-y)<.004);
  }
+ if(await $('taskOptions').isVisible())await $('taskOptions').click();
  await $('cancelDraft').click();
+ await performerRead;
+ assert.equal(ranges.length,1);
+ assert.equal(ranges[0][0],r);
+ assert.match(ranges[0][1],/^bytes=0-/);
+ ranges.length=0;
  await $('viewport').focus();
  await page.keyboard.press(']');
  assert.deepEqual(await angles(),[180,0,0]);

@@ -258,7 +258,7 @@ try {
   const conversation = employee.locator('#workDetail');
   await conversation.getByText(instruction).waitFor();
   assert.equal(await conversation.locator('.correction-ref').first().textContent(),'01');
-  await conversation.getByText('2', { exact: true }).waitFor();
+  await conversation.locator('.work-thread-header').getByText('Sheet 2', { exact: true }).waitFor();
   const compose = conversation.getByRole('textbox', { name:'Reply or completion note' });
   if(process.env.MGL_SCREENSHOT_RELEASE==='1'){
     const {screenshotReply}=await import('./screenshot-smoke.mjs');

@@ -150,7 +150,7 @@ a.icon-button:hover[href] { background: var(--hover); }
   text-align: center;
 }
 .login-card .brand-mark { width: 64px; height: 64px; margin: 0 auto 16px; }
-.login-card h1 { color: #102e46; font-size: 30px; line-height: 1.2; letter-spacing: -.04em; }
+.login-card h1 { color: #102e46; font-size: clamp(22px, 8vw, 30px); line-height: 1.2; letter-spacing: -.04em; }
 .login-card h1 span { color: #075581; font-weight: 600; }
 #erpLoginHelp { margin-top: 10px; color: #526679; }
 #erpSignIn { width: 100%; min-height: 48px; margin-top: 28px; font-size: 15px; }
@@ -522,9 +522,20 @@ label.icon-field, .icon-field {
   #resizeSheets { margin-inline-start: 14px; }
 }
 .review {
-  grid-column: 3; grid-template-columns: minmax(0, 1fr);
-  width: clamp(318px, 25vw, 370px); border-left: 1px solid var(--line);
+  position: relative; grid-column: 3; grid-template-columns: minmax(0, 1fr);
+  width: var(--review-width,clamp(318px, 25vw, 370px)); border-left: 1px solid var(--line);
 }
+#resizeReview, .resize-marks {
+  display: grid; place-items: center; color: var(--muted); touch-action: none; user-select: none; outline-offset: -2px;
+}
+#resizeReview { position: absolute; inset: 0 auto 0 0; width: 10px; cursor: col-resize; z-index: 2; }
+.resize-marks { cursor: row-resize; height: 18px; margin-bottom: -5px; border-radius: 5px; }
+#resizeReview::before, .resize-marks::before {
+  content: ""; width: 3px; height: 36px; background: currentColor; opacity: .45; border-radius: 5px;
+}
+.resize-marks::before { width: 42px; height: 4px; }
+:is(#resizeReview,.resize-marks):is(:hover,:focus-visible,[data-dragging]) { color: var(--accent); background: var(--hover); }
+:is(#resizeReview,.resize-marks):is(:hover,:focus-visible,[data-dragging])::before { opacity: 1; }
 .review:focus-visible { outline-offset: -2px; }
 #pages, .workspace, .review { grid-row: 1; }
 .panel-header {
@@ -712,7 +723,7 @@ label.icon-field, .icon-field {
 #viewport[data-cursor="select"] .sheet-overlay { cursor: default; }
 #viewport[data-cursor="crosshair"] .sheet-overlay { cursor: crosshair; touch-action: none; }
 #viewport[data-cursor="erase"] .sheet-overlay { cursor: crosshair; }
-#viewport[data-cursor="erase"] [data-draft]:hover { opacity: .55; }
+#viewport[data-cursor="erase"] :is([data-draft],[data-issue]):hover { opacity: .55; }
 .sheet-stage > .markup-trash {
   position: absolute;
   z-index: 12;
@@ -726,12 +737,23 @@ label.icon-field, .icon-field {
 }
 .sheet-stage > .markup-trash .icon { width: 18px; height: 18px; stroke-width: 1.9; }
 .sheet-stage > .markup-trash:is(:hover, :focus-visible):not(:disabled) { background: #a23348; border-color: #a23348; color: white; }
-.turning-sheets .markup-trash, body:has(.screenshot-selector[open]) .markup-trash { visibility: hidden; }
+.draft-status {
+  position: absolute; left: 0; top: 0; z-index: 11;
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px;
+  font: 600 12px/16px "Segoe UI", sans-serif; white-space: nowrap;
+  color: #663900; background: #fff0bf; border: 1px solid #c08719; border-radius: 6px;
+  box-shadow: 0 1px 3px #45280020;
+  pointer-events: none; user-select: none;
+  transform: translateY(-110%);
+}
+.draft-status .icon { width: 13px; height: 13px; }
+.turning-sheets :is(.markup-trash,.draft-status),
+body:has(.screenshot-selector[open]) :is(.markup-trash,.draft-status) { visibility: hidden; }
 @media (pointer: coarse) {
   .sheet-stage > .markup-trash { width: 40px; height: 40px; }
 }
 @media print {
-  .markup-trash { display: none; }
+  .markup-trash, .draft-status { display: none; }
 }
 .drawing-preparation {
   min-height: 100%;
@@ -805,8 +827,106 @@ label.icon-field, .icon-field {
 .correction-count { display: flex; align-items: center; gap: 8px; padding: 0 4px; color: var(--text); font-variant-numeric: tabular-nums; }
 #issueCount { padding: 2px 7px; border-radius: 8px; background: var(--tint); color: var(--accent-hover); font-size: 12px; font-weight: 600; }
 #panelTitle { color: var(--text); }
-#addPin { width: 100%; margin-bottom: 12px; gap: 7px; }
-#addPin[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); color: var(--accent-hover); }
+.create-actions { display: flex; gap: 7px; margin-bottom: 12px; }
+.create-actions button, #makeTask { display: flex; align-items: center; justify-content: center; gap: 5px; }
+#markupMode { flex: 1; min-width: 0; font-weight: 600; }
+#taskGuide { margin: -4px 0 12px; line-height: 1.45; }
+.sheet-preview { position: relative; }
+.task-badge {
+  position: absolute; right: 5px; top: 5px; background: var(--accent); color: white;
+  min-width: 22px; padding: 3px 6px; font-weight: 700; border-radius: 12px; box-shadow: 0 0 0 2px white;
+}
+#makeTask { width: 100%; margin-bottom: 10px; border-style: dashed; color: var(--accent-hover); }
+.task-overview {
+  padding: 10px; border-radius: 10px; margin-bottom: 12px;
+  background: var(--tint); border: 1px solid var(--line);
+}
+#taskDraft { margin-bottom: 14px; }
+#markNoteField { margin-top: 11px; }
+.mark-note-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.mark-note-heading label { margin: 0; white-space: nowrap; }
+#markPicker {
+  padding: 3px 5px; max-width: 65%; border-radius: 6px; border-color: transparent;
+  background: var(--tint); color: var(--accent-hover); font-size: 13px; font-weight: 600; text-overflow: ellipsis;
+}
+#markPicker:disabled { opacity: 1; appearance: none; text-align: right; background: transparent; padding-right: 0; }
+#markPicker:enabled:hover { border-color: var(--accent); }
+#markNote { display: block; width: 100%; min-height: 42px; max-height: 32vh; line-height: 1.4; }
+#taskDraft .task-summary { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.task-total, #taskOptions, .assignee-heading, #taskTools {
+  display: flex; align-items: center; gap: 7px;
+}
+.task-total { font-size: 13px; font-weight: 600; color: var(--muted); }
+.task-total .icon { width: 16px; height: 16px; }
+#taskOptions { padding: 6px 8px; font-weight: 600; font-size: 13px; color: var(--accent-hover); }
+#taskOptions .icon { width: 14px; height: 14px; }
+#taskOptions[aria-expanded="true"] .icon { transform: rotate(180deg); }
+#taskTools, .assignee-heading { justify-content: space-between; }
+#taskTools { margin-top: 12px; }
+#suggestedPerson { font-size: 12px; color: var(--muted); }
+.panel-header #draftVisibility {
+  padding: 2px 8px; margin: 0; border-radius: 12px; font-size: 12px; white-space: nowrap;
+}
+.panel-header #draftStatus { display: inline; font-weight: 500; }
+/* Keep the normal drawing flow short. Link destinations and drawing text
+   stay available when the chosen tool needs them. */
+#draft.simple-task :is(#taskTools, #taskMarks, #cancelDraft, #taskPriority, #taskDeadline, .quick-comments),
+#draft.simple-task #labelField:not(.drawing-text),
+#draft.simple-task #objectControls:not(:has(#urlField:not([hidden]), #regionField:not([hidden]))),
+#draft.simple-task #objectControls > :not(#urlField, #regionField, #draftLink) { display: none; }
+#draft.simple-task #assignForm .draft-field { gap: 7px; }
+#draft.simple-task #instruction { max-height: clamp(96px, 18vh, 180px); overflow-y: auto; }
+#draft.simple-task #assigneeField { margin: 16px 0 20px; }
+#draft.simple-task #assignee, #draft.simple-task #assignSubmit { min-height: 42px; }
+#draft.simple-task #assignForm .form-actions { position: static; padding: 0; margin: 0; border: 0; }
+#draft.simple-task #labelField.drawing-text { margin-top: 14px; font-weight: 600; }
+#draft.simple-task #drawingLabel { margin-top: 6px; }
+#app:has(#reviewPanel:not([hidden])) #drawingHint:has(#taskDetails:not([hidden])) { display: none; }
+.task-summary, .task-mark { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.task-summary strong, .task-overview strong { font-size: 14px; color: var(--accent-hover); }
+#moreMarks { font-size: 13px; padding: 4px 8px; }
+.task-marks { margin-top: 7px; }
+.task-sheets, .task-parts {
+  display: grid; position: relative; gap: 4px; overflow-y: auto; overscroll-behavior: contain;
+  max-height: min(124px,17vh); grid-template-columns: minmax(0,1fr);
+}
+.task-sheets { grid-template-columns: repeat(auto-fit,minmax(min(125px,100%),1fr)); max-height: 108px; }
+.task-parts {
+  margin-top: 6px; gap: 2px; align-content: start; grid-auto-rows: max-content;
+  max-height: var(--task-list-height,min(216px,27vh));
+}
+.task-marks .task-sheet {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 7px;
+  min-height: 32px; text-align: left; font-size: 13px; font-weight: 600;
+}
+.task-sheet span:last-child { font-size: 12px; font-weight: 500; color: var(--muted); }
+.task-marks .task-sheet[aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
+.task-sheet[aria-pressed="true"] span:last-child { color: inherit; }
+.task-mark button:first-child:not([aria-current]) { background: transparent; border-color: transparent; }
+.task-mark button:first-child:hover { background: var(--surface); }
+.work-instruction .task-overview { margin: 8px 0 0; grid-column: 1 / -1; min-width: 0; background: transparent; padding: 0; border: 0; }
+.work-instruction .task-sheets { grid-template-columns: repeat(auto-fill,minmax(min(144px,100%),1fr)); max-height: 150px; }
+.work-instruction .task-sheet { min-height: 40px; }
+.task-mark button { padding: 5px 7px; min-height: 30px; font-size: 13px; }
+.task-mark button:first-child { text-align: left; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mark-kind { display: block; line-height: 1.35; }
+.task-mark button:has(.mark-description) .mark-kind { font-size: 12px; font-weight: 600; color: var(--accent-hover); }
+.mark-description {
+  display: block; color: var(--text); font-weight: 400; font-size: 14px; line-height: 1.4;
+  margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.task-mark button[aria-current="true"] { color: var(--accent-hover); border-color: var(--accent); font-weight: 600; }
+.task-mark .icon { width: 15px; height: 15px; }
+#taskDraft .meta { display: block; font-size: 12px; line-height: 1.4; }
+#taskDraft #labelField { margin: 6px 0; font-size: 13px; }
+#taskDraft #drawingLabel { width: 100%; padding: 6px 8px; }
+#taskDraft:not([hidden]) + #assignForm #instruction { min-height: calc(3lh + 20px); }
+#draft:not(.simple-task) #taskDraft:not([hidden]) + #assignForm .form-actions {
+  position: sticky; bottom: -12px; z-index: 1; margin-inline: -12px;
+  padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line);
+}
+#drawingHint #taskDetails { color: var(--accent-hover); font-weight: 600; }
+#addPin[aria-pressed="true"] { background: var(--accent-hover); }
 #assignForm .form-actions { align-items: center; }
 #assignSubmit.assign-action { flex: 1; font-weight: 600; }
 #assignForm .icon-field { font-size: 13px; }
@@ -839,6 +959,11 @@ label.icon-field, .icon-field {
 #allDrafts { padding: 6px 11px; background: var(--tint); border-color: #b2d7e9; }
 #allDrafts:hover { background: #d6eaf6; }
 #draftContext { margin-bottom: 10px; font-size: 13px; }
+#draftVisibility {
+  padding: 8px 10px; margin-bottom: 10px; border-radius: 7px;
+  background: #fff6da; color: #663900; font-size: 13px; line-height: 1.4;
+}
+#draftStatus { display: block; }
 #draftList {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
   padding: 0; margin: 0; list-style: none;
@@ -868,6 +993,21 @@ label.icon-field, .icon-field {
   padding: 10px 12px;
 }
 .issue-title { font-weight: 600; }
+.issue-with-delete { position: relative; min-width: 0; }
+.issue-with-delete .issue { padding-right: 44px; }
+.issue-with-delete .issue-delete { position: absolute; top: 5px; right: 5px; }
+.issue-with-delete .issue-delete, .task-mark .remove-task-mark {
+  flex: none; width: 32px; height: 32px; min-height: 32px; padding: 6px;
+  border-color: transparent; background: transparent; border-radius: 7px;
+}
+.issue-delete .icon, .remove-task-mark .icon { width: 16px; height: 16px; }
+.issue-with-delete .issue-delete:is(:hover,:focus-visible), .task-mark .remove-task-mark:is(:hover,:focus-visible) {
+  background: #ffe9ec; border-color: #f2c0c8; color: #942036;
+}
+@media (pointer: coarse) {
+  .issue-with-delete .issue-delete, .task-mark .remove-task-mark { width: 40px; height: 40px; }
+  .issue-with-delete .issue { padding-right: 50px; }
+}
 .revit-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
 .revit-actions button { font-size: 12px; min-height: 34px; }
 .revit-actions .revit-open { display: inline-flex; align-items: center; gap: 6px; background: var(--tint); color: var(--accent-hover); font-weight: 650; }
@@ -1378,6 +1518,7 @@ dialog h2 > .icon { width: 25px; height: 25px; color: var(--accent); }
   }
   #pages { position: absolute; left: 0; }
   .review { right: 0; width: min(352px, calc(100% - 32px)); }
+  #resizeReview { display: none; }
 }
 @media (max-width: 650px) {
   :root { --gap: 12px; }
@@ -1713,6 +1854,8 @@ dialog h2 > .icon { width: 25px; height: 25px; color: var(--accent); }
 #markupEmpty { padding: 18px 10px; text-align: center; }
 #issueList .issue { gap: 8px; border-radius: 12px; border-color: #dde4e9; }
 #issueList .issue:is(.selected,:hover), .work-item:hover { border-color: #8ab9d2; background: #f1f9fd; }
+#issueList .issue[data-status="approved"] { border-color: #91cfb0; background: #e2f6ed; color: #116344; }
+#issueList .issue[data-status="approved"]:is(.selected,:hover) { border-color: #25855c; background: #cef0de; }
 #issueList .issue-info:first-child, .work-item > .issue-info { justify-content: space-between; }
 .issue-title { line-height: 1.4; }
 .correction-status {
@@ -2157,11 +2300,30 @@ body:has(.screenshot-selector[open]) .chat-mark { display: none; }
 /* Keep actions within reach on short windows and touch screens. */
 @media (max-height: 700px) {
   #instruction { min-height: calc(3lh + 20px); }
+  #draft.simple-task #taskDraft { margin-bottom: 8px; }
+  #draft.simple-task #assigneeField { margin: 10px 0 12px; }
+  #draft.simple-task #assignForm #instruction { min-height: calc(2lh + 20px); }
+  #draftVisibility { padding-block: 5px; font-size: 12px; }
+  #draftStatus { display: inline; margin-right: 4px; }
+  #taskDraft .task-parts { max-height: var(--task-list-height,100px); }
+  #draft.simple-task #markNoteField { margin-top: 6px; }
+  #draft.simple-task #markNote { height: 40px; min-height: 40px; }
+  #taskDraft .task-sheets { max-height: 72px; }
   #reviewBody:has(#draft:not([hidden])) { scroll-padding-bottom: 56px; }
   #assignForm .form-actions {
     position: sticky; bottom: -12px; z-index: 1; margin-inline: -12px;
     padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line);
   }
+}
+@media (max-width: 650px) and (max-height: 620px) {
+  #reviewBody:has(#draft.simple-task:not([hidden])) { padding-block: 6px; }
+  #draft.simple-task #taskDraft .task-summary { padding-bottom: 5px; }
+  #draft.simple-task #assignForm .draft-field { gap: 4px; }
+  #draft.simple-task #assignForm #instruction { min-height: 40px; padding-block: 7px; }
+  #draft.simple-task #assigneeField { margin-block: 6px 8px; }
+}
+@media (min-width: 951px) and (max-height: 700px) {
+  #reviewPanel[data-view="draft"] #reviewBody { margin-bottom: var(--toolbar-height, 49px); }
 }
 @media (min-width: 651px) and (max-width: 1440px) {
   .viewer-bar { column-gap: 4px; padding-inline: 3px; }

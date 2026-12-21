@@ -5,9 +5,21 @@ from datetime import datetime, timezone, date
 from pathlib import Path
 from .store import Store, decode_issue
 from .workflow import Issue, Point, Status
-from .markup import geometry, check_destination
+from .markup import geometry, task_geometry, check_destination
 from .live import SCHEMA as LIVE_SCHEMA
 from . import sheet_reviews
+
+
+def task_counts(page, extra_pages):
+    pages = json.loads(extra_pages)
+    if not pages:
+        return {}
+    counts = {str(page): 1}
+    for number in pages:
+        key = str(number or page)
+        counts[key] = counts.get(key, 0) + 1
+    return {'sheet_counts': counts}
+
 
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,title TEXT NOT NULL,owner TEXT NOT NULL);
@@ -299,7 +311,8 @@ class ReviewService(Store):
         event_join="JOIN review_events e ON e.issue_id=i.id AND e.version=i.version" if history else ""
         order=("json_extract(e.body,'$.at') DESC,i.id" if history else
                "CASE d.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, d.due IS NULL,d.due,i.id")
-        sql=f"""SELECT i.body,d.priority,d.due,doc.title,p.project,n.correction_number FROM issues i
+        sql=f"""SELECT i.body,d.priority,d.due,doc.title,p.project,n.correction_number,
+            (SELECT json_group_array(json_extract(value,'$.page')) FROM json_each(d.shape,'$.additional')) AS extra_pages FROM issues i
             JOIN correction_numbers n ON n.issue=i.id
             JOIN details d ON d.issue=i.id JOIN active_documents doc ON doc.id=json_extract(i.body,'$.document_id')
             JOIN members m ON m.doc=doc.id AND m.actor=? LEFT JOIN document_projects p ON p.doc=doc.id {event_join}
@@ -311,6 +324,7 @@ class ReviewService(Store):
             if projects is not None and r['project'] not in projects:continue
             i=json.loads(r['body']);result.append({k:i[k] for k in ('id','document_id','revision_id','page','instruction','status','assignee','reviewer','version')}|{'priority':r['priority'],'due':r['due'],'title':r['title']})
             result[-1]['correction_number']=r['correction_number']
+            result[-1].update(task_counts(i['page'],r['extra_pages']))
             if history and len(result)==100:break
         return result
     def markups(self,doc,actor,refs=()):
@@ -388,8 +402,9 @@ class ReviewService(Store):
         if not isinstance(instruction,str) or not instruction.strip() or len(instruction)>4000: raise ValueError('Invalid instruction')
         if priority not in {'low','normal','high','urgent'}:raise ValueError('Invalid priority')
         if due is not None:date.fromisoformat(due)
-        shape=geometry(shape)
+        shape=task_geometry(shape)
         check_destination(shape,m)
+        if shape.get('page',page)!=page:raise ValueError('Invalid primary sheet')
         if shape['kind']=='image':
             if not image:raise ValueError('Choose an image')
             shape['image']=image[0]
@@ -408,32 +423,57 @@ class ReviewService(Store):
             self.db.execute('INSERT INTO outbox(event_key,recipient,body) VALUES (?,?,?)',(i.id+':0',assignee,payload));self.db.commit()
         except BaseException:self.db.rollback();raise
         return self.issue_view(i.id,actor)
-    def edit(self,issue,actor,version,instruction,shape,priority,due):
+    def _can_withdraw_markup(self,issue,actor):
+        if issue.reviewer==actor and actor.profile['role']=='reviewer':
+            return True
+        if issue.status!=Status.OPEN:
+            return False
+        creation=self.db.execute('SELECT body FROM review_events WHERE issue_id=? AND version=0',(issue.id,)).fetchone()
+        return creation is not None and json.loads(creation['body']).get('actor')==actor
+
+    def edit(self,issue,actor,version,instruction=None,shape=None,priority=None,due=None,*,remove_index=None):
         from dataclasses import replace
         from .workflow import Conflict
         if type(version) is not int or version<0:raise ValueError('Invalid version')
-        if not isinstance(instruction,str) or not instruction.strip() or len(instruction)>4000:raise ValueError('Invalid instruction')
-        shape=geometry(shape)
         try:
             self.db.execute('BEGIN IMMEDIATE');i=self.get(issue);self.require_member(i.document_id,actor)
             reviewer=i.reviewer==actor and actor.profile['role']=='reviewer'
             assignee=i.assignee==actor and actor.profile['role']=='employee'
-            if not (reviewer or assignee):raise PermissionError('Assigned reviewer or assignee required')
+            if remove_index is not None:
+                if not self._can_withdraw_markup(i,actor):raise PermissionError('Task creator or reviewer required')
+                if i.status!=Status.OPEN:raise Conflict('This task has already started')
+            elif not (reviewer or assignee):raise PermissionError('Assigned reviewer or assignee required')
             if i.version!=version:raise Conflict('Stale issue version')
             editable_statuses=(Status.OPEN,) if reviewer else (Status.OPEN,Status.IN_PROGRESS,Status.REVISION)
             if i.status not in editable_statuses:raise ValueError('This correction cannot be edited in its current status')
-            changed=replace(i,instruction=instruction.strip(),anchor=Point(**shape['points'][0]),version=version+1)
             previous=dict(self.db.execute('SELECT priority,due,shape FROM details WHERE issue=?',(issue,)).fetchone());previous['shape']=json.loads(previous['shape'])
-            if assignee:priority,due=previous['priority'],previous['due']
+            if remove_index is not None:
+                first=previous['shape'].copy()
+                parts=[first,*first.pop('additional',[])]
+                if len(parts)<2 or type(remove_index) is not int or not 0<=remove_index<len(parts):
+                    raise ValueError('Select one of at least two markups')
+                if parts[remove_index].get('locked'):raise Conflict('Unlock this markup before removing it')
+                parts.pop(remove_index)
+                parts=[{'page':i.page,**part} for part in parts]
+                shape=dict(parts[0],additional=parts[1:])
+                instruction=i.instruction
+            if not isinstance(instruction,str) or not instruction.strip() or len(instruction)>4000:raise ValueError('Invalid instruction')
+            shape=task_geometry(shape)
+            changed=replace(i,page=shape.get('page',i.page),instruction=instruction.strip(),anchor=Point(**shape['points'][0]),version=version+1)
+            if assignee or remove_index is not None:priority,due=previous['priority'],previous['due']
             if priority not in {'low','normal','high','urgent'}:raise ValueError('Invalid priority')
             if due is not None:date.fromisoformat(due)
-            if shape['kind']=='region':
+            if previous['shape'].get('additional') and 'additional' not in shape:
+                raise ValueError('Refresh Review to edit all task markups')
+            if 'page' in previous['shape'] and 'page' not in shape:
+                raise ValueError('Refresh Review to edit all task sheets')
+            if shape['kind']=='region' or shape.get('additional') or 'page' in shape:
                 r=self.revision(i.revision_id,actor)
                 check_destination(shape,json.loads(Path(r['manifest']).read_text()))
             if shape['kind']=='image':
                 if not previous['shape'].get('image'):raise ValueError('Place the image as a new correction')
                 shape['image']=previous['shape']['image']
-            recipient=i.assignee if reviewer else i.reviewer
+            recipient=i.assignee if reviewer or remove_index is not None else i.reviewer
             payload=json.dumps({'issue_id':issue,'version':changed.version,'actor':str(actor),'before':i.status,'after':i.status,'recipient':recipient,'kind':'markup_edited','at':now(),'previous':{'instruction':i.instruction,**previous},'updated':{'instruction':changed.instruction,'shape':shape,'priority':priority,'due':due}})
             if self.db.execute('UPDATE issues SET version=?,body=? WHERE id=? AND version=?',(changed.version,json.dumps(asdict(changed)),issue,version)).rowcount!=1:raise Conflict('Stale issue version')
             self.db.execute('UPDATE details SET priority=?,due=?,shape=? WHERE issue=?',(priority,due,json.dumps(shape),issue))
@@ -480,7 +520,7 @@ class ReviewService(Store):
             self.db.execute('BEGIN IMMEDIATE')
             current=self.get(issue)
             self.require_member(current.document_id,actor)
-            if current.reviewer!=actor:raise PermissionError('Markup author required')
+            if not self._can_withdraw_markup(current,actor):raise PermissionError('Task creator or reviewer required')
             if current.version!=version:raise Conflict('Stale issue version')
             deleted=replace(current,deleted_at=now(),version=current.version+1)
             if self.db.execute('UPDATE issues SET version=?,body=? WHERE id=? AND version=?',
@@ -593,8 +633,12 @@ class ReviewService(Store):
             if details and event.get('kind')=='mention':
                 item['message']=self.db.execute('SELECT text FROM comments WHERE id=?',(event['comment_id'],)).fetchone()[0]
             if details:
-                drawing=self.db.execute('SELECT title,correction_number FROM documents d JOIN correction_numbers n ON n.doc=d.id WHERE n.issue=?',(issue.id,)).fetchone()
-                item.update(instruction=issue.instruction,page=issue.page,**dict(drawing))
+                drawing=self.db.execute("""SELECT title,correction_number,
+                    (SELECT json_group_array(json_extract(value,'$.page')) FROM json_each(t.shape,'$.additional')) AS extra_pages
+                    FROM documents d JOIN correction_numbers n ON n.doc=d.id JOIN details t ON t.issue=n.issue
+                    WHERE n.issue=?""",(issue.id,)).fetchone()
+                item.update(instruction=issue.instruction,page=issue.page,title=drawing['title'],
+                            correction_number=drawing['correction_number'],**task_counts(issue.page,drawing['extra_pages']))
             result.append(item)
         return result
     def read_notification(self,actor,key):

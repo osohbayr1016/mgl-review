@@ -1,4 +1,4 @@
-import { checkedShape } from '../web/markup-model.mjs';
+import { checkedShape, checkedTaskShape, taskShapes } from '../web/markup-model.mjs';
 import { idPattern, newId, nonempty, now, readBytes, require, unixNow } from './http.mjs';
 import { attachmentLimit, downloadFile, openPDFBody, publishFile, singlePdfLimit } from './files.mjs';
 import { syncEmployee, syncEmployees } from './erp-auth.mjs';
@@ -30,7 +30,7 @@ export function markup(body) {
       Number.isFinite(Date.parse(due)) && new Date(due).toISOString().slice(0, 10) === due, 400, 'Invalid deadline');
   }
   let shape;
-  try { shape = checkedShape(body.shape); }
+  try { shape = checkedTaskShape(body.shape); }
   catch (error) { require(false, 400, error.message); }
   return { instruction, priority, due, shape };
 }
@@ -470,7 +470,9 @@ export async function assign(db, doc, actor, body, bucket) {
   }
   const original = await revision(db, body.revision, actor);
   require(original.doc === doc && Number.isInteger(body.page) && body.page >= 1 && body.page <= original.pages, 400, 'Invalid revision or page');
-  if (shape.kind === 'region') require(shape.sheet <= original.pages, 400, 'Choose an existing sheet');
+  require((shape.page ?? body.page) === body.page, 400, 'Invalid primary sheet');
+  require(taskShapes(shape).every(s => (s.page ?? body.page) <= original.pages &&
+    (s.kind !== 'region' || s.sheet <= original.pages)), 400, 'Choose an existing sheet');
   const id = newId();
   let image;
   if (shape.kind === 'image') {
@@ -506,21 +508,58 @@ export async function edit(db, id, actor, body) {
   require(reviewer ? row.status === 'open' : ['open', 'in_progress', 'revision_requested'].includes(row.status),
     400, 'This correction cannot be edited in its current status');
   const updated = markup(assignee ? { ...body, priority: row.priority, due: row.due } : body);
-  if (updated.shape.kind === 'region') {
+  const previous = JSON.parse(row.shape);
+  require(!previous.additional?.length || updated.shape.additional, 400, 'Refresh Review to edit all task markups');
+  require(!previous.page || updated.shape.page, 400, 'Refresh Review to edit all task sheets');
+  const parts = taskShapes(updated.shape);
+  if (parts.some(s => s.page || s.kind === 'region')) {
     const original = await revision(db, row.revision_id, actor);
-    require(updated.shape.sheet <= original.pages, 400, 'Choose an existing sheet');
+    require(parts.every(s => (s.page ?? row.page) <= original.pages &&
+      (s.kind !== 'region' || s.sheet <= original.pages)), 400, 'Choose an existing sheet');
   }
   if (updated.shape.kind === 'image') {
-    const previous = JSON.parse(row.shape);
     require(previous.kind === 'image' && idPattern.test(previous.image ?? ''), 400, 'Place a new image as a new correction');
     updated.shape.image = previous.image;
   }
+  return saveMarkupEdit(db, row, actor, previous, updated, reviewer ? row.assignee : row.reviewer);
+}
+
+// A drawing member can create an assignment while the owner stays its reviewer.
+// Use the immutable creation event, never the last editor or a client-supplied author.
+async function canWithdrawMarkup(db, row, actor) {
+  if (row.reviewer === actor.id && actor.role === 'reviewer') return true;
+  if (row.status !== 'open') return false;
+  const event = await db.prepare("SELECT json_extract(body,'$.actor') AS creator FROM issue_events WHERE issue=? AND version=0")
+    .bind(row.id).first();
+  return event?.creator === actor.id;
+}
+
+export async function removeTaskMark(db, id, actor, body) {
+  const row = await issueRow(db, id, actor);
+  require(await canWithdrawMarkup(db, row, actor), 403, 'Task creator or reviewer required');
+  checkVersion(body.version, row);
+  require(row.status === 'open', 409, 'This task has already started');
+  const previous = JSON.parse(row.shape);
+  const parts = taskShapes(previous);
+  const index = body.index;
+  require(parts.length > 1 && Number.isSafeInteger(index) && index >= 0 && index < parts.length,
+    400, 'Select one of at least two markups');
+  require(!parts[index].locked, 409, 'Unlock this markup before removing it');
+  parts.splice(index, 1);
+  // Resolve inherited sheet numbers before a different sheet becomes primary.
+  const [first, ...additional] = parts.map(s => ({ ...s, page: s.page ?? row.page }));
+  const updated = { instruction: row.instruction, priority: row.priority, due: row.due, shape: { ...first, additional } };
+  return saveMarkupEdit(db, row, actor, previous, updated, row.assignee);
+}
+
+async function saveMarkupEdit(db, row, actor, previous, updated, recipient) {
+  const id = row.id;
   const event = { issue_id: id, version: row.version + 1, actor: actor.id, before: row.status, after: row.status,
-    recipient: reviewer ? row.assignee : row.reviewer, kind: 'markup_edited', at: now(),
-    previous: { instruction: row.instruction, shape: JSON.parse(row.shape), priority: row.priority, due: row.due }, updated };
-  const change = await db.prepare(`UPDATE issues SET instruction=?,shape=?,priority=?,due=?,version=version+1,event=?
+    recipient, kind: 'markup_edited', at: now(),
+    previous: { instruction: row.instruction, shape: previous, priority: row.priority, due: row.due }, updated };
+  const change = await db.prepare(`UPDATE issues SET page=?,instruction=?,shape=?,priority=?,due=?,version=version+1,event=?
     WHERE id=? AND version=? AND deleted_at IS NULL RETURNING id`)
-    .bind(updated.instruction, JSON.stringify(updated.shape), updated.priority, updated.due, JSON.stringify(event), id, row.version).first();
+    .bind(updated.shape.page ?? row.page, updated.instruction, JSON.stringify(updated.shape), updated.priority, updated.due, JSON.stringify(event), id, row.version).first();
   require(change, 409, 'Stale issue version');
   return getIssue(db, id, actor);
 }
@@ -570,7 +609,7 @@ export async function setRevitTarget(db, id, actor, { version, target }) {
 
 export async function deleteMarkup(db, id, actor, body) {
   const row = await issueRow(db, id, actor);
-  require(actor.role === 'reviewer' && row.reviewer === actor.id, 403, 'Markup author required');
+  require(await canWithdrawMarkup(db, row, actor), 403, 'Task creator or reviewer required');
   checkVersion(body.version, row);
   const deletedAt = now(), version = row.version + 1;
   const event = { issue_id: id, version, actor: actor.id, before: row.status, after: row.status,
@@ -731,8 +770,20 @@ export async function downloadAttachment(db, bucket, request, issue, id, actor) 
   return downloadFile(bucket, row, request, inline ? 'image/jpeg' : 'application/octet-stream', row.name, inline);
 }
 
+// Keep geometry and attachment data out of inbox and work-list responses.
+const extraPages = `(SELECT json_group_array(json_extract(value,'$.page'))
+  FROM json_each(i.shape,'$.additional')) AS extra_pages`;
+function withSheetCounts({ extra_pages, ...row }) {
+  const pages = JSON.parse(extra_pages);
+  if (pages.length) {
+    const counts = { [row.page]: 1 };
+    for (const page of pages) counts[page ?? row.page] = (counts[page ?? row.page] ?? 0) + 1;
+    row.sheet_counts = counts;
+  }
+  return row;
+}
 export async function notifications(db, actor, details) {
-  const correctionFields = details ? ',i.instruction,i.page,d.title,n.correction_number' : '';
+  const correctionFields = details ? ',i.instruction,i.page,d.title,n.correction_number,' + extraPages : '';
   const { results } = await db.prepare(`SELECT e.issue,e.version,e.body,e.seen${correctionFields}
     FROM (
       SELECT issue,version,body,seen,recipient,rowid AS seq FROM issue_events WHERE recipient=?
@@ -748,7 +799,8 @@ export async function notifications(db, actor, details) {
     ORDER BY json_extract(e.body,'$.at') DESC,e.seq DESC LIMIT 100`)
     .bind(actor.id, actor.id, actor.id, ...projectArgs(actor)).all();
   return results.map(row => ({ ...JSON.parse(row.body), key: `${row.issue}:${row.version}`, seen: Boolean(row.seen),
-    ...(details ? { instruction: row.instruction, page: row.page, title: row.title, correction_number: row.correction_number } : {}) }));
+    ...(details ? withSheetCounts({ instruction: row.instruction, page: row.page, extra_pages: row.extra_pages,
+      title: row.title, correction_number: row.correction_number }) : {}) }));
 }
 
 export async function readNotification(db, actor, key) {
@@ -771,14 +823,14 @@ export async function readNotification(db, actor, key) {
 }
 
 export async function myWork(db, actor) {
-  const { results } = await db.prepare(`SELECT i.id,i.document_id,i.revision_id,i.page,i.instruction,i.status,i.assignee,i.reviewer,i.version,i.priority,i.due,n.correction_number,d.title,p.erp_project
+  const { results } = await db.prepare(`SELECT i.id,i.document_id,i.revision_id,i.page,i.instruction,i.status,i.assignee,i.reviewer,i.version,i.priority,i.due,n.correction_number,d.title,p.erp_project,${extraPages}
     FROM issues i JOIN active_documents d ON d.id=i.document_id ${projectJoin} JOIN members m ON m.doc=d.id AND m.actor=?
     JOIN correction_numbers n ON n.issue=i.id
     WHERE i.deleted_at IS NULL AND ((i.assignee=? AND ?=1 AND i.status IN ('open','in_progress','revision_requested'))
       OR (i.reviewer=? AND ?=1 AND i.status='pending_approval')) AND ${projectScope}
     ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, i.due IS NULL,i.due,i.id`)
     .bind(actor.id, actor.id, Number(canWorkOnCorrection(actor)), actor.id, Number(actor.role === 'reviewer'), ...projectArgs(actor)).all();
-  return results;
+  return results.map(withSheetCounts);
 }
 
 // Only the trusted ERP binding supplies this identity and its current project scope.
@@ -795,13 +847,13 @@ export async function erpTasks(db, id, role, projects) {
 
 export async function myWorkHistory(db, actor) {
   const { results } = await db.prepare(`SELECT i.id,i.document_id,i.revision_id,i.page,i.instruction,i.status,i.assignee,
-      i.reviewer,i.version,i.priority,i.due,d.title,n.correction_number
+      i.reviewer,i.version,i.priority,i.due,d.title,n.correction_number,${extraPages}
     FROM issues i JOIN active_documents d ON d.id=i.document_id ${projectJoin} JOIN members m ON m.doc=d.id AND m.actor=?
     JOIN correction_numbers n ON n.issue=i.id
     WHERE i.deleted_at IS NULL AND i.assignee=? AND i.status IN ('pending_approval','approved') AND ${projectScope}
     ORDER BY json_extract(i.event,'$.at') DESC,i.id LIMIT 100`)
     .bind(actor.id, actor.id, ...projectArgs(actor)).all();
-  return results;
+  return results.map(withSheetCounts);
 }
 
 export async function changes(db, doc, actor, value) {

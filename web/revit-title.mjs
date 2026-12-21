@@ -14,24 +14,54 @@ export function titleKey(value) {
 
 function textRuns(viewport,items) {
   const {width,height,transform:[a,b,c,d,e,f]}=viewport;
-  const scale=Math.hypot(a,b), runs=[];
-  if (items.length>100000) return [];
+  const scale=Math.hypot(a,b), runs=[], lower=[];
+  if (items.length>100000) return {runs,lower};
   for (const item of items) {
     if (!item.str || !item.width || item.str.length>320) continue;
     const [u,v,m,n,tx,ty]=item.transform;
     const x=a*tx+c*ty+e, y=b*tx+d*ty+f;
     if (x<0 || x>=width || y<0 || y>=height) continue;
     const top=y<=height*.2;
-    if (!top && !(x>=width*.55 && y>=height*.7)) continue;
+    if (!top && y<height*.7) continue;
     const dx=a*u+c*v, dy=b*u+d*v;
     if (dx<=0 || Math.abs(dy)>dx*.12) continue;
     const h=Math.hypot(a*m+c*n,b*m+d*n);
     const text=clean(item.str);
     if (!text || !(h>0)) continue;
-    runs.push({text,x,y,h,right:x+item.width*scale,top});
-    if (runs.length>2000) return [];
+    const run={text,x,y,h,right:x+item.width*scale,top};
+    // A narrow sheet can put the left edge of the stamp across the centre.
+    if (!top && lower.length<=2000) lower.push(run);
+    if ((top || x>=width*.55) && runs.length<=2000) runs.push(run);
+    if (runs.length>2000 && lower.length>2000) break;
   }
-  return runs;
+  // A partial set could hide a conflicting name or number.
+  return {runs:runs.length<=2000?runs:[],lower:lower.length<=2000?lower:[]};
+}
+
+const performerField=new RegExp('^' + [...'гүйцэтгэсэн'].join('\\s*') + '(?:\\s*[:.]\\s*|\\s+)(.+)$','iu');
+
+function performer(runs) {
+  const starts=runs.filter(r=>/^г/iu.test(r.text));
+  if (starts.length>80) return '';
+  const names=new Set();
+  for (const start of starts) {
+    // Use the printed baseline, never the PDF stream order. The signature
+    // column may be empty. Architect and checker occupy different rows.
+    const row=runs.filter(r=>r.x>=start.x && Math.abs(r.y-start.y)<=start.h*.35 &&
+      r.h>=start.h*.65 && r.h<=start.h*1.5).sort((a,b)=>a.x-b.x);
+    let text='',right=start.x;
+    for (const run of row) {
+      const gap=(run.x-right)/start.h;
+      if (gap>12 || gap<-.4) break;
+      if (gap>1.25 && text && !/^гүйцэтгэсэн[:.]?$/iu.test(text.replace(/\s/g,''))) break;
+      text+=(gap>.16?' ':'')+run.text;
+      right=run.right;
+      if (text.length>140) break;
+    }
+    const field=performerField.exec(text);
+    if (field && field[1].length<=100 && /^[\p{L}\p{M} .'-]+$/u.test(field[1])) names.add(field[1]);
+  }
+  return names.size===1 ? [...names][0] : '';
 }
 
 function headings(runs,width,height) {
@@ -86,6 +116,9 @@ function drawingNumber(runs) {
 }
 
 export function readRevitLabel(viewport,items) {
-  const runs=textRuns(viewport,items);
-  return {headings:headings(runs,viewport.width,viewport.height),number:drawingNumber(runs)};
+  const {runs,lower}=textRuns(viewport,items);
+  const label={headings:headings(runs,viewport.width,viewport.height),number:drawingNumber(runs)};
+  const name=performer(lower);
+  if (name) label.performer=name;
+  return label;
 }

@@ -343,6 +343,7 @@ try {
   }
 
   if (await reviewPage.locator('#moreTools').count()) {
+    await reviewPage.selectOption('#markupMode','separate');
     for (const [tool, x, y] of [['cloud', 60, 60], ['arrow', 170, 110]]) {
       const control = reviewPage.locator(`[data-tool="${tool}"]`);
       if (!await control.isVisible()) await reviewPage.locator('#moreTools').click();

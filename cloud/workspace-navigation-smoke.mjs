@@ -96,6 +96,8 @@ try{
    await page.setViewportSize({width,height});
    await page.goto(origin);
    await page.locator('#catalogList a').first().waitFor();
+   assert.equal(await page.title(),'Review PDFs · MGL Review Studio');
+   assert.equal(await page.locator('.catalog-brand').textContent(),'MGL Review Studio');
    await shot('catalog'+width);
    assert.equal(await ui('catalog').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
    assert.equal(await ui('catalogCount').innerText(),'1 folder · 5 PDFs');
@@ -143,6 +145,7 @@ try{
    await page.keyboard.press('Escape');
    await ui('closeSheetReview').click();
    if(await ui('reviewPanel').isHidden())await ui('toggleReview').click();
+   await ui('markupMode').selectOption('separate');
    await ui('addPin').click();
    await ui('drawingHint').waitFor();
    if(width<=950)assert.ok(await ui('reviewPanel').isHidden());
@@ -276,7 +279,9 @@ try{
  await page.setViewportSize({width:1366,height:768});
  await page.goto(origin+'/projects/'+documents[0].id);
  await page.locator('#stage .prepared-sheet').waitFor();
+ assert.equal(await page.title(),documents[0].title+' · MGL Review Studio');
  if(await ui('reviewPanel').isHidden())await ui('toggleReview').click();
+ await ui('markupMode').selectOption('separate');
  await ui('addPin').click();
  await ui('overlay').click();
  const options=await openAssigneePicker(page);

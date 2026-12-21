@@ -242,6 +242,7 @@ async function serve(request, env, url, ctx) {
       case 'GET issues/': result = await review.getIssue(db, id, actor); break;
       case 'PUT issues/revit': result = await review.setRevitTarget(db, id, actor, await readJson(request)); break;
       case 'DELETE issues/markup': result = await review.deleteMarkup(db, id, actor, await readJson(request)); break;
+      case 'DELETE issues/task-mark': result = await review.removeTaskMark(db, id, actor, await readJson(request)); break;
       case 'PATCH issues/markup': result = await review.edit(db, id, actor, await readJson(request)); break;
       case 'POST issues/transition': result = await review.transition(db, id, actor, await readJson(request)); break;
       case 'POST issues/comments': result = await review.comment(db, id, actor, await readJson(request)); break;

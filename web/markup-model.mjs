@@ -30,9 +30,53 @@ export function safeLink(value) {
     return !url.username&&!url.password&&!!url.hostname;
   } catch {return false;}
 }
+// The primary shape owns the attachment. Legacy members inherit the issue page.
+export const maxTaskMarkups=500;
+export function taskShapes(shape){
+  if(!shape.additional)return [shape];
+  const {additional,...first}=shape;
+  return [first,...additional];
+}
+export function taskSheets(issue){
+  if(!issue.shape?.additional?.length)return [issue];
+  const groups=new Map();
+  for(const shape of taskShapes(issue.shape)){
+    const page=shape.page??issue.page;
+    if(!groups.has(page))groups.set(page,[]);
+    groups.get(page).push(shape);
+  }
+  return [...groups].sort(([a],[b])=>a-b).map(([page,[first,...additional]])=>({
+    ...issue,page,anchor:first.points[0],shape:additional.length?{...first,additional}:first
+  }));
+}
+export function markComment(shape,instruction,index){
+  // Repeating a full task instruction on every cloud obscures the drawing.
+  return shape.kind==='cloud'?shape.note?.trim()||shape.label||(index?'':instruction):instruction;
+}
+export function checkedTaskShape(input,pages=Number.MAX_SAFE_INTEGER){
+  if(input?.additional===undefined)return checkedShape(input,pages);
+  if(!Array.isArray(input.additional)||input.additional.length>=maxTaskMarkups)
+    throw Error('A task can contain up to '+maxTaskMarkups+' markups');
+  const [first,...additional]=taskShapes(input).map(shape=>{
+    const clean=checkedShape(shape,pages);
+    // Notes belong to individual task members. Labels can be drawing text or an emoji.
+    if(shape.note!==undefined){
+      if(typeof shape.note!=='string'||shape.note.length>1000)throw Error('Invalid markup note');
+      clean.note=shape.note;
+    }
+    if(shape.page!==undefined){
+      if(!Number.isSafeInteger(shape.page)||shape.page<1||shape.page>pages)throw Error('Invalid markup page');
+      clean.page=shape.page;
+    }
+    return clean;
+  });
+  if(additional.some(shape=>shape.kind==='image'))throw Error('Only the first task markup can be an image');
+  return {...first,additional};
+}
 export function checkedShape(input, pages=Number.MAX_SAFE_INTEGER) {
   const check=(ok,message='Invalid markup')=>{if(!ok)throw Error(message);};
   const {kind,points}=input??{};
+  check(input?.additional===undefined,'Unexpected nested markups');
   check(typeof kind==='string'&&Object.hasOwn(names,kind));
   const [min,max]=limits(kind);
   check(Array.isArray(points)&&points.length>=min&&points.length<=max);

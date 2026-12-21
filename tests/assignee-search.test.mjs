@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compareAssigneeNames, indexPeople, suggestPeople} from '../web/assignee-search.mjs';
+import {compareAssigneeNames, indexPeople, matchPerformer, suggestPeople} from '../web/assignee-search.mjs';
 
 const people = indexPeople([
   {id:'one', name:'Бат Өсөхбаяр', label:'Өсөхбаяр Б.'},
@@ -10,6 +10,31 @@ const people = indexPeople([
   {id:'five', name:'Ганхүү Бат', label:'Бат Г.'}
 ]);
 const ids = query => suggestPeople(people, query).map(person => person.id);
+
+test('select a unique complete name or exact initial and given name from eligible people', () => {
+  const eligible = people.map(row => row.person);
+  for (const value of ['Б.Өсөхбаяр','Б. Өсөхбаяр','б өсөхбаяр','Өсөхбаяр Б.','Бат Өсөхбаяр','Өсөхбаяр']) {
+    assert.equal(matchPerformer(value, eligible)?.id, 'one', value);
+  }
+  assert.equal(matchPerformer('Ц. Бат – Эрдэнэ', eligible)?.id, 'three');
+  assert.equal(matchPerformer('Ц.Бат Эрдэнэ', eligible)?.id, 'three');
+  assert.equal(matchPerformer('Дөлгөөн', [{id:'solo',name:'Дөлгөөн'}])?.id, 'solo');
+  assert.equal(matchPerformer('Эрдэнэ', [{id:'solo',name:'Бат-Эрдэнэ'}]), undefined);
+  for (const value of ['','Ц.Өсөхбаяр','Б.Өсөх','Өсөхбаяр Г.','Б.Осохбаяр','usukhbayar','Б.Өсөхбаяр / Г.Бат']) {
+    assert.equal(matchPerformer(value, eligible), undefined, value);
+  }
+});
+
+test('never pick the first ambiguous person, even outside the search result limit', () => {
+  const eligible = [{id:'one',name:'Бат Өсөхбаяр'}, {id:'two',name:'Цэнд Өсөхбаяр'}];
+  assert.equal(matchPerformer('Өсөхбаяр', eligible), undefined);
+  assert.equal(matchPerformer('Б.Өсөхбаяр', eligible)?.id, 'one');
+  eligible.push(...Array.from({length:15},(_,i)=>({id:String(i),name:'Ган Дөлгөөн'})),
+    {id:'three',name:'Болд Өсөхбаяр'});
+  assert.equal(matchPerformer('Б.Өсөхбаяр', eligible), undefined);
+  assert.equal(matchPerformer('Бат Өсөхбаяр', eligible)?.id, 'one');
+  assert.equal(matchPerformer('Бат Өсөхбаяр', eligible.slice(1)), undefined);
+});
 
 test('finds Management members by team name without using their role or changing name matches', () => {
   const roster = indexPeople([

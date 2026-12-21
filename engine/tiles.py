@@ -4,7 +4,7 @@ from collections import OrderedDict
 from pathlib import Path
 import pypdfium2 as pdfium
 from pypdf import PdfReader
-from engine.sheet_names import sheet_name
+from engine.sheet_names import sheet_fields
 
 TILE = 512
 SCALES = (.25, .5, 1, 2)
@@ -189,7 +189,7 @@ def prepare(source, output, pages=3, *, lazy=False):
                         write_level(page,level,stage/str(spec['page'])/str(level['id']))
                 finally: page.close()
             text_index=[]; remaining=MAX_TEXT_CHARS
-            sheet_names={}
+            sheet_names={}; performers={}
             for spec in specs:
                 page=doc[spec['page']-1]
                 try:
@@ -197,8 +197,12 @@ def prepare(source, output, pages=3, *, lazy=False):
                     try:
                         count=tp.count_chars()
                         take=min(count,100000,remaining)
-                        if take == count and (name := sheet_name(page, tp)):
-                            sheet_names[str(spec['page'])]=name
+                        if take == count:
+                            name, performer = sheet_fields(page, tp)
+                            if name:
+                                sheet_names[str(spec['page'])]=name
+                            if performer:
+                                performers[str(spec['page'])]=performer
                         text_index.append(dict(page=spec['page'],text=tp.get_text_range(0,take) if take else '',truncated=count>take))
                         remaining-=take
                     finally:tp.close()
@@ -207,6 +211,8 @@ def prepare(source, output, pages=3, *, lazy=False):
             manifest=dict(version=1,lazy_tiles=lazy,source_sha256=digest,tile_size=TILE,total_pages=len(doc),pages=specs)
             if sheet_names:
                 manifest['sheet_names']=sheet_names
+            if performers:
+                manifest['performers']=performers
             (stage/'manifest.json').write_text(json.dumps(manifest,indent=2))
             if sha256(source)!=digest: raise RuntimeError('Source changed during processing')
             os.rename(stage,output)

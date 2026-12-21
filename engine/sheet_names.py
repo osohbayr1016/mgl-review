@@ -140,13 +140,40 @@ def identify(cells):
     return {'number': number, 'title': max(titles)[1] if titles else ''}
 
 
-def sheet_name(page, text=None):
+def _performer(cells):
+    names = set()
+    labels = [c for c in cells if re.match(r'^гүйцэтгэсэн(?:[\s:.]|$)', c.text, re.I)]
+    if len(labels) > 20:
+        return None
+    for label in labels:
+        value = label.text[len('Гүйцэтгэсэн'):].lstrip(' :.')
+        if not value:
+            row = (c for c in cells if 0 < c.x-label.x <= .23 and
+                   abs(c.y-label.y) <= label.size*.4 and .65 <= c.size/label.size <= 1.5)
+            cell = min(row, key=lambda c: c.x, default=None)
+            value = cell.text if cell else ''
+        if 1 < len(value) <= 100 and all(c.isalpha() or c in " .'-" for c in value):
+            # Small dots can be grouped with a nearby line of smaller type.
+            names.add(re.sub(r"^([^\W\d_])(?:\s*\.\s*|\s+)", r"\1.", value))
+    return next(iter(names)) if len(names) == 1 else None
+
+
+def sheet_fields(page, text):
     """Optional metadata must never be required to open or prepare a sheet."""
     try:
-        if text is None:
-            with closing(page.get_textpage()) as text:
-                return sheet_name(page, text)
         if 0 < text.count_chars() <= 100_000:
-            return identify(_cells(text, page.get_bbox(), page.get_rotation()))
+            cells = _cells(text, page.get_bbox(), page.get_rotation())
+            return identify(cells), _performer(cells)
+    except (ValueError, OverflowError, RuntimeError, ArithmeticError):
+        pass
+    return None, None
+
+
+def sheet_name(page, text=None):
+    if text is not None:
+        return sheet_fields(page, text)[0]
+    try:
+        with closing(page.get_textpage()) as text:
+            return sheet_fields(page, text)[0]
     except (ValueError, OverflowError, RuntimeError, ArithmeticError):
         return None

@@ -1,6 +1,6 @@
 export async function openAssigneePicker(page) {
   const menu = page.locator('#assigneeMenu');
-  if (await menu.isHidden()) await page.getByRole('button', {name:'Add people', exact:true}).click();
+  if (await menu.isHidden()) await page.getByRole('button', {name:/^(Add people|Assign to)$/}).click();
   await menu.waitFor();
   return menu.getByRole('option');
 }

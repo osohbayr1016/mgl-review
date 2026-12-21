@@ -89,7 +89,7 @@ function ringRanges(shape){
   });
 }
 export function vertexChange(shape,index,insert,page){
-  if(insert&&['line','arrow','centerline'].includes(shape.kind))shape={kind:'polyline',points:shape.points};
+  if(insert&&['line','arrow','centerline'].includes(shape.kind))shape={...shape,kind:'polyline'};
   requireThat(flexible.has(shape.kind),'Select a polygon, spline or open path');
   const pts=world(shape,page);
   const rings=ringRanges(shape),r=rings.findIndex(({start,end})=>index>=start&&index<end);
@@ -129,6 +129,7 @@ export function convert(shape,kind,page,scale){
     else result.scale=scale;
   }
   if(shape.label)result.label=shape.label;
+  if(shape.note)result.note=shape.note;
   return withPoints(result,points,page);
 }
 function intersection(a,b,c,d){
@@ -228,7 +229,7 @@ export function duplicate(items){
   return items.map(i=>{
     requireThat(!i.shape.image||i.image,'Place the original image again to duplicate it');
     const copy={...i,id:crypto.randomUUID()};
-    delete copy.editing;
+    if(!copy.taskId)delete copy.editing;
     if(i.group){
       if(!groups.has(i.group))groups.set(i.group,crypto.randomUUID());
       copy.group=groups.get(i.group);
@@ -314,12 +315,14 @@ export async function manipulate(items,ids,command,page,{value,index,scale}={}){
       }
       const kind=pts.length===3?'line':'polyline';
       const parts=[pts.slice(0,at+1),pts.slice(at)].map(part=>withPoints({kind},part,page));
+      if(first.shape.note)parts[0].note=first.shape.note;
       return result([{...first,shape:parts[0]}],[],[{...duplicate([first])[0],shape:parts[1]}]);
     }
     case 'union':case 'subtract':case 'intersect':case 'join':{
       requireThat(command==='join'?ids.length===2:ids.length>=2,'Select compatible shapes in order');
       requireThat(!selected.slice(1).some(i=>i.editing),'Only the first object can edit a published correction');
       const shape=command==='join'?join(...shapes,page):await booleanShape(shapes,command,page);
+      if(first.shape.note)shape.note=first.shape.note;
       return result([{...first,shape,group:undefined}],selected.slice(1));
     }
     default:fail('Unknown object command');

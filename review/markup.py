@@ -19,6 +19,8 @@ def unit(n):
 def geometry(value):
     if not isinstance(value, dict) or not isinstance(value.get('kind'), str):
         raise ValueError('Invalid markup type')
+    if 'additional' in value:
+        raise ValueError('Unexpected nested markups')
     kind, pts = value['kind'], value.get('points')
     if not isinstance(pts, list) or not 1 <= len(pts) <= 2048:
         raise ValueError('Invalid points')
@@ -91,8 +93,38 @@ def geometry(value):
     return shape
 
 
+def task_geometry(value):
+    if not isinstance(value, dict) or 'additional' not in value:
+        return geometry(value)
+    first = value.copy()
+    additional = first.pop('additional')
+    if not isinstance(additional, list) or len(additional) >= 500:
+        raise ValueError('A task can contain up to 500 markups')
+
+    def member(item):
+        clean = geometry(item)
+        if 'note' in item:
+            if not isinstance(item['note'], str) or len(item['note']) > 1000:
+                raise ValueError('Invalid markup note')
+            clean['note'] = item['note']
+        if 'page' in item:
+            if type(item['page']) is not int or item['page'] < 1:
+                raise ValueError('Invalid markup page')
+            clean['page'] = item['page']
+        return clean
+
+    shape = member(first)
+    shape['additional'] = [member(item) for item in additional]
+    if any(item['kind'] == 'image' for item in shape['additional']):
+        raise ValueError('Only the first task markup can be an image')
+    return shape
+
+
 def check_destination(shape, manifest):
-    if shape['kind'] == 'region' and not any(p['page'] == shape['sheet'] for p in manifest['pages']):
+    pages = {p['page'] for p in manifest['pages']}
+    if any(('page' in item and item['page'] not in pages) or
+           (item['kind'] == 'region' and item['sheet'] not in pages)
+           for item in (shape, *shape.get('additional', []))):
         raise ValueError('Choose an existing sheet')
 
 

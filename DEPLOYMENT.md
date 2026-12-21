@@ -370,3 +370,49 @@ Run the five-page `node cloud/sheet-naming-smoke.mjs PATH_TO_DIST` test with MGL
 Publish static/workspace.js, static/workspace.css, static/revit-pick.mjs and static/revit-bridge.mjs together over the current distribution. Preserve api/revit/MglReviewBridge.zip, its authentication, the renderer paths, Worker and bindings. No migration or add-in change is required. Refresh existing tabs. A working installation needs no reinstall.
 
 Run the sheet naming smoke above against the staged and live viewer. It serves the candidate ZIP through the local Worker with synthetic sessions and compares the downloaded bytes. The ERP smoke checks that unauthenticated production downloads fail. Run the picker and Smart Sync tests with their separate synthetic listeners while Revit is closed. To verify a new workstation manually, use Open in Revit, download the ZIP, follow the five steps, open the matching saved project and retry. For an existing installation check Add-Ins → MGL Review and the site's local network permission before reinstalling.
+
+## Default assignee from Гүйцэтгэсэн — 2026-12-18
+
+Ship static/workspace.js, static/assignee-search.mjs, static/revit-title.mjs and static/chatgpt-review.mjs together over the active distribution. Preserve the Pages Worker, installer, renderer paths and bindings. No service release, schema change or hosted PDF backfill is needed. Refresh open tabs.
+
+Point MGL_RENDER_PYTHON at the virtual environment Python. Run `node cloud/performer-smoke.mjs PATH_TO_DIST`, the navigation, markup, ChatGPT and sheet naming smokes, and the local multi-user reaction smoke. Repeat the viewer checks after the production ERP smoke with `--live`. The performer smoke keeps the synthetic PDF, directory and assignment writes in the local fixture even when loading public assets.
+
+## Sidebar markup navigation — 2026-12-18
+
+Publish static/workspace.js and static/geometry.mjs together over the active Pages distribution. Preserve the Worker, renderer versions, protected archive, bindings and other viewer changes. No migration or service change is needed. Refresh open tabs.
+
+Run `node cloud/markup-motion-smoke.mjs PATH_TO_DIST`, the workspace navigation, markup and split view smokes on the candidate, then repeat with `--live` after the production ERP smoke. The motion fixture measures displayed positions using synthetic sheets, holds a correction request during travel, interrupts scrolling and verifies rotation, single-page mode and reduced motion. The API calls stay local to the fixture.
+
+## MGL Review Studio — 2026-12-18
+
+Publish index.html, static/workspace.js, static/workspace.css and static/review-preview.png together over the latest verified distribution. Preserve the existing host, ERP paths, bindings, PDF assets and installer. The ERP login and connection screens must also carry the name before running the updated production `node cloud/erp-smoke.mjs`. Keep the Login with System link and test both desktop and mobile redirects. Run workspace-navigation-smoke.mjs and catalog-move-smoke.mjs with the release directory, then repeat with --live. Refresh open tabs. No data migration.
+
+## Multiple markups in one task — 2026-12-18
+
+Publish the Pages Worker with index.html, static/workspace.js, static/workspace.css, static/markup-model.mjs, static/markup-geometry.mjs, static/approval-queue.mjs, static/revision-check.mjs and static/layer-output.mjs. Keep the active renderer paths, bridge archive and bindings. The shape JSON uses the existing issue record. No migration or separate ERP or Team Worker release is needed.
+
+Run `node cloud/task-markups-smoke.mjs PATH_TO_DIST` before release and repeat with `--live` after the production ERP smoke. The fixture uses the packaged Worker and local synthetic data in both runs. Refresh open tabs to see all marks. Preserve support for `shape.additional` during rollback. Older viewers only show the primary mark and an older Worker could discard additional shapes on edit.
+
+## Draft visibility on the sheet — 2026-12-18
+
+Ship index.html, static/workspace.js and static/workspace.css together over the latest verified Pages distribution. Preserve the Worker, bindings, bridge archive and renderer paths. Refresh open tabs. This change requires no migration or service update.
+
+Run the markup, task, ChatGPT, motion and layer browser tests against the candidate. Run reaction-smoke.mjs with the packaged Worker on loopback to check live preview, comment privacy and publication. After the production ERP smoke, run `node cloud/markup-smoke.mjs --live`, `node cloud/task-markups-smoke.mjs PATH_TO_DIST --live` and `node cloud/chatgpt-smoke.mjs --live` with their synthetic drawing fixtures.
+
+## One task across PDF sheets — 2026-12-18
+
+Publish the Pages Worker, index.html and the static files workspace.js, workspace.css, markup-model.mjs, approval-queue.mjs, revision-check.mjs and layer-output.mjs together. Preserve current bindings, renderer paths and the bridge archive. No schema change, Team Worker or ERP deployment is required. Refresh existing tabs. Preserve both the page-aware viewer and the validating Worker when rolling back later releases. A single-sheet viewer can show additional shapes on the wrong page.
+
+Before publication run `node cloud/task-markups-smoke.mjs PATH_TO_DIST` and `node cloud/approval-queue-smoke.mjs PATH_TO_DIST`. Repeat both with `--live` after the production ERP smoke. These fixtures keep API writes local, even with live static assets. Verify one notification, one My work entry, per-sheet navigation, editing, assignment retry, layered export and page-specific approval previews.
+
+## Compact task editor — 2026-12-18
+
+Ship index.html, static/workspace.js and static/workspace.css together on the current Pages bundle. Retain the page-aware Worker and all bindings. Refresh open tabs. Run `node cloud/task-markups-smoke.mjs PATH_TO_DIST` locally and again with `--live` after the ERP smoke. The test checks three default form buttons, short phone layout, option retention, required drawing fields and one assignment across five sheets.
+
+## Individual notes in a PDF task — 2026-12-18
+
+Keep the Pages Worker and the viewer together. The scoped files are _worker.js, index.html and static/{workspace.js,workspace.css,markup-model.mjs,markup-controls.mjs,markup-geometry.mjs}. Older Workers discard the optional note when saving a shape. Retain note validation in future deployments and rollbacks. No schema, bindings, Team Worker or ERP update is needed. Refresh open tabs. Run the task and approval queue browser tests with the candidate distribution and repeat with `--live` after the ERP smoke. Check independent multiline notes, selection, editing, reload, and the list and panel size preferences.
+
+## Removing a published mark — 2026-12-18
+
+Ship _worker.js, index.html, static/workspace.js and static/workspace.css together. Retain the existing schema, bindings, Team Worker and ERP. Run the task browser test on the candidate and on live viewer assets with synthetic requests. Verify the member who assigned a task, the reviewer and the recipient, cancellation, stale selection refusal, a primary mark on another sheet and explicit whole-task withdrawal. Use the packaged Worker locally for all deletion tests. Refresh open tabs.

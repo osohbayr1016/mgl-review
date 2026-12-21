@@ -9,6 +9,31 @@ const sheet={model:'a'.repeat(64),port:47827,number:'АР+Х301',name:'B3 ЗОО
 const floor={...sheet,number:'АР+Х302',name:'B4 ЗООРИЙН ДАВХРЫН БАЙГУУЛАЛТ /А БЛОК/'};
 const project=[floor,sheet];
 
+test('read only the performer row across an empty signature column in a cropped stamp',()=>{
+  const stamp=[
+    run('Архитектор',768,753,12),run('Н.Амар',930,753,12),
+    run('гүйцэт',768,775,12),run('гэсэн',804,775,12),
+    run('Шалгасан',768,797,12),run('Д.Саран',930,797,12),
+    run('ТГ шифр:',1020,781,8),run('MEC-23/09',1020,796,12),
+    run('Гүйцэтгэсэн: Б.Бусад',405,320,12)
+  ];
+  assert.equal(readRevitLabel(viewport,stamp).performer,undefined);
+  const names=[run('Өсөхбаяр',942,775,12),run('Б.',930,775,12)];
+  assert.equal(readRevitLabel(viewport,[...names,...stamp]).performer,'Б.Өсөхбаяр');
+  assert.equal(readRevitLabel(viewport,[...names,...stamp,run('Гүйцэтгэсэн: Д.Саран',440,797)]).performer,undefined);
+});
+
+test('performer respects printed rotation, missing text and unrelated rows',()=>{
+  const rotated={...viewport,transform:[0,2,2,0,-40,-20]};
+  const text='ГҮЙЦЭТГЭСЭН: Б. Өсөхбаяр';
+  assert.equal(readRevitLabel(rotated,[{str:text,width:80,transform:[0,6,-6,0,405,316]}]).performer,'Б. Өсөхбаяр');
+  assert.equal(readRevitLabel(viewport,[run('Шалгасан: Б.Өсөхбаяр',820,780)]).performer,undefined);
+  assert.equal(readRevitLabel(viewport,[run('Гүйцэтгэсэн',810,782,10),run('Б.Өсөхбаяр',1060,782,10)]).performer,undefined);
+  assert.equal(readRevitLabel(viewport,[run('Гүйцэтгэсэн: Б.Өсөхбаяр, Г.Бат',680,782,10)]).performer,undefined);
+  const dense=[run(text,680,782),...Array(2000).fill(run('1',120,800))];
+  assert.equal(readRevitLabel(viewport,dense).performer,undefined);
+});
+
 test('Join a split heading above a scale and distinguish the labelled drawing number from the page index',()=>{
   const labels=readRevitLabel(viewport,[
     run('1',100,16,11),run('М 1 : 100',79,75,11),run('Өрөөний хүснэгт',62,28,8),

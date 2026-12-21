@@ -282,6 +282,7 @@ try{
   assert.equal(await page.locator('#reviewPanel #chatFindings article').count(),5);
   assert.equal(await page.locator('.workspace #chatPreview').count(),0);
   assert.equal(await page.locator('#overlay .chat-mark').count(),4);
+  assert.equal(await mark(2).locator('.correction-number').textContent(),'Draft 02');
   assert.deepEqual((await page.locator('#overlay .chat-mark').evaluateAll(items=>items.map(e=>e.dataset.kind))).sort(),
     ['arrow','callout','cloud','text']);
   assert.equal(await page.locator('#chatPreview img, .draft-shape, [data-issue]').count(),0);

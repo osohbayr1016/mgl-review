@@ -11,6 +11,102 @@ from test_api import ACCOUNTS, client, pdf
 
 
 class MarkupTests(unittest.TestCase):
+    def test_creator_can_withdraw_mark_or_open_task(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = create_app(folder, ACCOUNTS)
+            owner, author, peer = [client(app, name) for name in ('ceo','architect','outsider')]
+            data = owner.post('/api/upload?title=Plan&member=architect&member=outsider', content=pdf('Task')).json()
+            pin = dict(kind='pin',points=[dict(x=.1,y=.2)])
+            shape = dict(pin,additional=[dict(pin,note='Үлдээх')])
+            body = dict(page=1,revision=data['revision'],shape=shape,instruction='Task',assignee='outsider',priority='high')
+            route = '/api/documents/'+data['document']+'/issues'
+            issue = author.post(route,json=body).json()
+            path = '/api/issues/'+issue['id']
+            def remove(actor,version,index):
+                return actor.request('DELETE',path+'/task-mark',json=dict(version=version,index=index))
+            self.assertEqual(remove(peer,0,0).status_code,403)
+            self.assertEqual(remove(author,0,2).status_code,400)
+            self.assertEqual(remove(author,0,True).status_code,422)
+            changed = remove(author,0,0).json()
+            self.assertEqual(changed['shape'],dict(pin,page=1,note='Үлдээх',additional=[]))
+            self.assertEqual(changed['history'][-1]['previous']['shape'],shape)
+            self.assertEqual(changed['priority'],'high')
+            self.assertEqual(remove(author,0,0).status_code,409)
+            self.assertEqual(remove(author,1,0).status_code,400)
+            self.assertEqual(peer.request('DELETE',path+'/markup',json=dict(version=1)).status_code,403)
+            self.assertEqual(author.request('DELETE',path+'/markup',json=dict(version=1)).status_code,200)
+            self.assertEqual(peer.get(path).status_code,404)
+            self.assertEqual(peer.get('/api/my-work').json(),[])
+
+    def test_multiple_marks_one_correction(self):
+        points = [dict(x=.1, y=.2), dict(x=.4, y=.5)]
+        pin = dict(kind='pin', points=points[:1])
+        arrow = dict(kind='arrow', points=points, note='Хаалганы чиглэл\nШалгах')
+        shape = dict(pin, note='Хана', additional=[arrow, dict(kind='text', points=points[1:], label='Хаалга', note='Өргөн')])
+        with tempfile.TemporaryDirectory() as folder:
+            app = create_app(folder, ACCOUNTS)
+            owner, member = client(app, 'ceo'), client(app, 'architect')
+            source = pdf('Task drawing')
+            data = owner.post('/api/upload?title=Plan&member=architect', content=source).json()
+            route = '/api/documents/'+data['document']+'/issues'
+            body = dict(revision=data['revision'], page=1, assignee='architect', instruction='Check doors')
+            invalid = dict(kind='region', points=points, sheet=2)
+            for bad in (None, [shape], [invalid], [dict(arrow, kind='image')], [pin]*500,
+                        [dict(pin, page=2)], [dict(pin, page=True)], [dict(pin, note=1)], [dict(pin, note='a'*1001)]):
+                result = owner.post(route, json=dict(body, shape=dict(pin, additional=bad)))
+                self.assertEqual(result.status_code, 400)
+            self.assertEqual(member.get(route).json(), [])
+            created = owner.post(route, json=dict(body, shape=shape)).json()
+            self.assertEqual(len(member.get(route).json()), 1)
+            path = '/api/issues/'+created['id']
+            self.assertEqual(member.get(path).json()['shape'], shape)
+            rev = '/api/revisions/'+data['revision']
+            exported = PdfReader(io.BytesIO(member.get(rev+'/export').content))
+            self.assertEqual(len(exported.pages[0]['/Annots']), 3)
+            notes = [a.get_object()['/Contents'] for a in exported.pages[0]['/Annots']]
+            self.assertTrue(notes[0].endswith('\nХана'))
+            self.assertTrue(notes[1].endswith('\n'+arrow['note']))
+            self.assertTrue(notes[2].endswith('\nХаалга\nӨргөн'))
+            self.assertEqual(member.get(rev+'/original').content, source)
+            edit = dict(version=0, instruction='Changed')
+            for bad in (pin, dict(pin, additional=[invalid])):
+                self.assertEqual(member.patch(path+'/markup', json=dict(edit, shape=bad)).status_code, 400)
+            updated = dict(arrow, additional=[])
+            self.assertEqual(member.patch(path+'/markup', json=dict(edit, shape=updated)).json()['shape'], updated)
+            self.assertEqual(owner.patch(path+'/markup', json=dict(edit, shape=shape)).status_code, 409)
+
+    def test_pdf_task_sheets_export_and_move_primary(self):
+        from reportlab.pdfgen import canvas
+        source = io.BytesIO()
+        drawing = canvas.Canvas(source)
+        for n in range(5):
+            drawing.drawString(100, 100, str(n+1))
+            drawing.showPage()
+        drawing.save()
+        pin = dict(kind='pin', points=[dict(x=.15, y=.2)])
+        shape = dict(pin, page=1, additional=[dict(pin, page=n) for n in [1, 2, 3, 4, 4, 4, 4, 4, 5]])
+        with tempfile.TemporaryDirectory() as folder:
+            app = create_app(folder, ACCOUNTS)
+            owner, member = client(app, 'ceo'), client(app, 'architect')
+            data = owner.post('/api/upload?title=Plan&member=architect', content=source.getvalue()).json()
+            route = '/api/documents/'+data['document']+'/issues'
+            body = dict(revision=data['revision'], page=1, assignee='architect', instruction='Check doors', shape=shape)
+            created = owner.post(route, json=body).json()
+            self.assertEqual(len(member.get(route).json()), 1)
+            work = member.get('/api/my-work').json()
+            self.assertEqual(work[0]['sheet_counts'], {'1':2, '2':1, '3':1, '4':5, '5':1})
+            rev = '/api/revisions/'+data['revision']
+            exported = PdfReader(io.BytesIO(member.get(rev+'/export').content))
+            self.assertEqual([len(page['/Annots']) for page in exported.pages], [2,1,1,5,1])
+            self.assertEqual(member.get(rev+'/original').content, source.getvalue())
+            path = '/api/issues/'+created['id']+'/markup'
+            edit = dict(version=0, instruction='Updated')
+            for invalid in (dict(pin, additional=[]), dict(pin, page=6, additional=[])):
+                self.assertEqual(member.patch(path, json=dict(edit, shape=invalid)).status_code, 400)
+            saved = member.patch(path, json=dict(edit, shape=dict(pin, page=4, additional=[]))).json()
+            self.assertEqual(saved['page'], 4)
+            self.assertEqual(saved['version'], 1)
+
     def test_dimension_scale_roundtrip_and_export(self):
         points = [dict(x=.25, y=.5), dict(x=.75, y=.5)]
         shape = dict(kind='dimension', points=points, scale=10, scaleY=20, unit='m', precision=3, angle=90)

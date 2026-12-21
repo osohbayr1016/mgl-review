@@ -80,6 +80,20 @@ await page.route('**/*',async route=>{
 });
 const drafts=page.locator('#overlay .draft-shape');
 const trash=page.locator('#stage .markup-trash');
+const badges=page.locator('#stage .draft-status');
+async function checkDraftStatus(){
+  await page.waitForFunction(()=>{
+    const badge=document.querySelector('#stage .draft-status');
+    if(!badge||badge.textContent!=='Not published'||getComputedStyle(badge).pointerEvents!=='none')return false;
+    const b=badge.getBoundingClientRect(),sheet=document.querySelector('#stage').getBoundingClientRect();
+    const separate=element=>{
+      const r=element.getBoundingClientRect();
+      return b.right<=r.left||b.left>=r.right||b.bottom<=r.top||b.top>=r.bottom;
+    };
+    return b.height>=20&&b.height<=28&&b.left>=sheet.left&&b.right<=sheet.right&&b.top>=sheet.top&&b.bottom<=sheet.bottom&&
+      [...document.querySelectorAll('#stage .markup-trash,#overlay .draft-shape')].every(separate);
+  });
+}
 async function checkTrashCorner(index=0){
   await page.waitForFunction(index=>{
     const draft=document.querySelectorAll('#overlay .draft-shape')[index];
@@ -125,6 +139,7 @@ async function ready(){
 try{
   await checkMarkupText({page,workspace,drawing,actor,ready,url:origin+'/projects/'+id});
   await page.goto(origin+'/projects/'+id);await ready();
+  await page.selectOption('#markupMode','separate');
   await checkDraftReader({page,drag,ready,tool,employee});
   await checkScale({page,drag,at,ready,drafts,tool,revision,actor});
   if(process.env.MGL_MARKUP_SCREENSHOT){
@@ -145,6 +160,7 @@ try{
     else await drag(.28,.28,.54,.54);
     assert.equal(await drafts.count(),1,kind);
     assert.equal(await drafts.first().getAttribute('data-kind'),kind);
+    await checkDraftStatus();
     if(['cloud','text','callout'].includes(kind)){
       const comment=page.locator('#instruction');
       if(kind==='cloud')assert.equal(await drafts.locator('.cloud-comment').count(),0);
@@ -173,10 +189,12 @@ try{
         await page.click('#plus');
         await checkTrashCorner();
         await checkCloudComment('ctq Өрөөg');
+        await checkDraftStatus();
         await page.click('#rotate');
         await page.waitForSelector('#sheetFrame.turning-sheets',{state:'detached'});
         await checkTrashCorner();
         await checkCloudComment('ctq Өрөөg');
+        await checkDraftStatus();
         await page.click('#rotateLeft');
         await page.waitForSelector('#sheetFrame.turning-sheets',{state:'detached'});
         await page.click('#fit');
@@ -184,10 +202,12 @@ try{
       await trash.click();
       await trash.waitFor({state:'hidden'});
       assert.equal(await drafts.count(),0,kind);
+      assert.equal(await badges.count(),0,kind);
       assert.equal(await page.locator('#deleteMarkupDialog').isVisible(),false);
       await page.click('#undo');
       assert.equal(await comment.inputValue(),'ctq Өрөөg');
       assert.equal(await drafts.count(),1);
+      await checkDraftStatus();
     }
     if(kind==='cloud'){
       await page.getByText('A revision cloud is a wavy outline', {exact:false}).waitFor();
@@ -216,12 +236,25 @@ try{
     await trash.waitFor();
     await page.locator('#cancelDraft').click();
     assert.equal(await drafts.count(),0);
+    assert.equal(await badges.count(),0);
   }
-  console.log('PASS',Object.keys(names).length,'drawing tools, persisted geometry and link controls');
+  console.log('PASS',Object.keys(names).length,'drawing tools, draft labels, persisted geometry and link controls');
+  await tool('pin');await at(.016,.018);
+  await checkDraftStatus();
+  await page.click('#reviewBack');
+  await checkDraftStatus();
+  await page.emulateMedia({media:'print'});
+  assert(await badges.isHidden());
+  await page.emulateMedia({media:'screen'});
+  await page.click('#resumeDraft');
+  await page.click('#cancelDraft');
+  assert.equal(await badges.count(),0);
+  console.log('PASS edge pin, closed editor, print exclusion and cancellation');
   await tool('cloud');await drag(.96,.985,.78,.83);
   const long='Хаалга болон ханыг шалгана уу\nХэмжээс буруу байна\nГурав дахь мөр\nДөрөв дэх мөр';
   await page.fill('#instruction',long);
   await checkCloudComment(long,true);
+  await checkDraftStatus();
   await trash.waitFor();
   await page.waitForFunction(()=>{
     const a=document.querySelector('#overlay .cloud-comment').getBoundingClientRect();
@@ -337,6 +370,7 @@ try{
   await pickAssignee(page,employee.id);
   await page.locator('#assignSubmit').click();
   await page.locator('#overlay [data-issue][data-kind=polygon]').waitFor();
+  assert.equal(await badges.count(),0);
   assert.equal(workspace.issues.length,1);
   assert.equal(workspace.issues[0].instruction,'А-01: '+custom);
   if(asMember)await trash.waitFor({state:'hidden'});

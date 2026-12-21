@@ -114,7 +114,8 @@ export function readDraftReview(text,packets,total) {
     if (typeof choice?.tool==='string' && Object.hasOwn(findingTools,choice.tool)) row.tool = choice.tool;
     const done = ['Dismissed','Draft created','Markup created','Correction assigned'].includes(choice?.done) ? choice.done : '';
     const draftId = typeof choice?.draftId==='string' ? choice.draftId : undefined;
-    return {done,draftId,assignee:typeof choice?.assignee==='string'?choice.assignee:'',checked:choice?.checked===true};
+    return {done,draftId,assignee:typeof choice?.assignee==='string'?choice.assignee:'',checked:choice?.checked===true,
+      ...(choice?.fromSheet===true?{fromSheet:true}:{})};
   });
   return {code,rows,choices,active:saved.active,reviewed:saved.reviewed===true,visible:saved.visible===true,
     isolate:saved.isolate===true,multiple:saved.multiple===true};
@@ -743,7 +744,7 @@ export function reviewDialog($) {
     if (restoring || !entries.length || !context?.draftKey) return;
     const choices = [];
     for (const e of entries) choices[e.number-1] = {tool:e.tool.value,done:e.done,draftId:e.draftId,
-      assignee:e.done && e.done!=='Dismissed' ? undefined : e.assignee,checked:e.check.checked};
+      assignee:e.done && e.done!=='Dismissed' ? undefined : e.assignee,fromSheet:e.fromSheet,checked:e.check.checked};
     const data = JSON.stringify({version:1,reply:savedReply,choices,active:active?.number,
       visible:!preview.hidden,reviewed,multiple,isolate:isolate.checked});
     if (data===lastSaved) return;
@@ -802,6 +803,19 @@ export function reviewDialog($) {
     saveReview();
   }
 
+  // Only inspect a sheet once the reviewer previews its findings. Never
+  // derive a recipient from the imported reply or while publishing a row.
+  async function suggestPerformers() {
+    if (!active || reviewed || preview.hidden || operation || !context?.performerFor) return;
+    const group = entries, sheet = active.row.sheet;
+    const rows = group.filter(e=>e.row.sheet===sheet && !e.done && e.fromSheet && !e.assignee);
+    if (!rows.length) return;
+    const id = await context.performerFor(sheet);
+    if (!id || group!==entries || operation || reviewed || preview.hidden) return;
+    for (const e of rows) if (!e.done && e.fromSheet && !e.assignee) e.suggest(id);
+    saveReview();
+  }
+
   function updateList(reveal=false) {
     const pending = entries.filter(e=>!e.done).length;
     $('chatCount').textContent = pending;
@@ -831,6 +845,7 @@ export function reviewDialog($) {
       if (e.done) e.check.checked = false;
     }
     updateSelection();
+    suggestPerformers();
     if (reveal && active && !active.article.hidden && !preview.hidden) {
       active.article.scrollIntoView({block:'nearest'});
     }
@@ -889,7 +904,7 @@ export function reviewDialog($) {
       }
       updateList(mode==='preview'||mode==='view');
       context.redraw();
-      const created = await context.locate(rows.map(e=>({...e.row,assignee:e.assignee})),mode,signal);
+      const created = await context.locate(rows.map(e=>({...e.row,assignee:e.assignee,fromSheet:e.fromSheet})),mode,signal);
       if (signal.aborted) return;
       if (mode==='draft' || mode==='publish') {
         for (const [i,e] of rows.entries()) {
@@ -911,6 +926,7 @@ export function reviewDialog($) {
       if (!signal.aborted) {
         operation = null;
         setBusy(false);
+        suggestPerformers();
       }
     }
   }
@@ -980,16 +996,26 @@ export function reviewDialog($) {
       trigger.setAttribute('aria-controls',menu.id);
       input.setAttribute('aria-controls',options.id);
       e.actions.before(picker);
+      e.fromSheet = !choice || choice.fromSheet===true;
       const setPerson = id=>{
         e.assignee = id;
         accept.lastChild.textContent = id?'Assign':'Accept';
         accept.title = (id?'Assign correction on sheet ':'Create a shared markup on sheet ')+row.sheet;
-        help.hidden = !id || !context.sharesDrawingWith(id);
+        const shares = id && context.sharesDrawingWith(id);
+        help.hidden = !id || (!shares && !e.fromSheet);
+        help.textContent = (e.fromSheet?'From “Гүйцэтгэсэн”. ':'')+
+          (shares?'Assigning this correction also shares this PDF with the selected person.':'You can change or clear this selection.');
         trigger.setAttribute('aria-describedby',help.hidden?value.id:value.id+' '+help.id);
       };
       e.assigneePicker = createAssigneeSearch({picker,trigger,value,menu,input,list:options,status,
         el:(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;},
-        placeholder:'Add people',onSelect:id=>{setPerson(id);saveReview();}});
+        placeholder:'Add people',onSelect:id=>{e.fromSheet=false;setPerson(id);saveReview();}});
+      e.suggest = id=>{
+        const person = people.find(p=>p.id===id);
+        if (!person || !menu.hidden) return;
+        e.assigneePicker.setChoices(people,person);
+        setPerson(id);
+      };
       const assigned = choice?.assignee && people.find(person=>person.id===choice.assignee);
       e.assigneePicker.setChoices(people,assigned);
       if (assigned) setPerson(assigned.id);

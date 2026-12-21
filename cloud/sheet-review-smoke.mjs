@@ -3,7 +3,10 @@ import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { fixture, doc, revision } from './layer-fixture.mjs';
-import worker from './dist/_worker.js';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const dist=process.argv[2]&&!process.argv[2].startsWith('--')?pathToFileURL(resolve(process.argv[2])+'/'):new URL('./dist/',import.meta.url);
+const {default:worker}=await import(new URL('_worker.js',dist));
 
 const {request,sqlite}=await fixture(worker);
 sqlite.exec(`UPDATE revisions SET pages=2 WHERE id='${revision}';
@@ -29,7 +32,7 @@ async function open(actor,width) {
     const file=url.pathname.startsWith('/static/')?url.pathname:'/index.html';
     const contentType=file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':
       file.endsWith('.svg')?'image/svg+xml':file.endsWith('.json')?'application/json':'text/javascript';
-    return route.fulfill({body:await readFile(new URL('./dist'+file,import.meta.url)),contentType});
+    return route.fulfill({body:await readFile(new URL(file.slice(1),dist)),contentType});
   });
   const page=await context.newPage();
   page.on('pageerror',e=>errors.push(e.message));
@@ -57,6 +60,7 @@ try {
   peer=await open('peer',1440);
   owner=await open('owner',390);
   await browsing(peer);
+  await peer.selectOption('#markupMode','separate');
   await peer.click('#sheetReview');
   await peer.getByRole('button',{name:'Start review',exact:true}).waitFor();
   await peer.click('#sheetReview');

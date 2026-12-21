@@ -129,7 +129,7 @@ print(json.dumps(parts))`;
   await name.fill('Бүтээц');
   await save.click();
   await p.locator('#catalogTitle').filter({hasText:'Бүтээц'}).waitFor();
-  assert.equal(await p.title(),'Бүтээц · MGL Review');
+  assert.equal(await p.title(),'Бүтээц · MGL Review Studio');
   assert.equal(new URL(p.url()).pathname,'/folders/'+folder);
   await p.locator('#folderHome').click();
   await sheet.waitFor();

@@ -20,7 +20,7 @@ const commands={
   Modify:{trim:'Trim',extend:'Extend',offset:'Offset',split:'Split',join:'Join',insert:'Add point',remove:'Remove point'},
   Boolean:{union:'Union',subtract:'Subtract',intersect:'Intersect'},
 };
-const textKinds=new Set(['text','textbox','callout','cloudCallout','sticky','stamp','section','triangle','leader','bookmark','symbol']);
+export const textKinds=new Set(['text','textbox','callout','cloudCallout','sticky','stamp','section','triangle','leader','bookmark','symbol']);
 const hints={
   Modify:'Choose a point to edit or split. For trim or extend, select a straight line, then Shift-click the boundary.',
   Boolean:'Select closed shapes. Subtract cuts later selections from the first. The first instruction is kept.',

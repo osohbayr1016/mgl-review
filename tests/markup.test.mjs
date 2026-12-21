@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {names,checkedShape,limits} from '../web/markup-model.mjs';
+import {names,checkedShape,checkedTaskShape,limits,markComment} from '../web/markup-model.mjs';
 import {manipulate,world,moveVertex,dragItems,duplicate,selectedIds,vertexChange} from '../web/markup-geometry.mjs';
 import {arcPath,splinePath} from '../web/markup-svg.mjs';
 
@@ -23,8 +23,23 @@ test('Every tool round trips and rejects too few control points',()=>{
     if(kind==='brush')shape.pressure=[.25,.8];
     if(kind==='dimension')shape.scale=25;
     assert.deepEqual(checkedShape(shape,2),shape);
+    const task={...shape,note:'Тусдаа тайлбар',additional:[]};
+    assert.deepEqual(checkedTaskShape(task,2),task);
     assert.throws(()=>checkedShape({...shape,points:points.slice(1)}));
   }
+});
+test('Individual notes survive tool changes and do not replace drawing text',async()=>{
+  const note='Ханын уулзвар\nХэмжээг шалгах';
+  const marked={...line,shape:{...line.shape,points:[p(.1,.1),p(.6,.6)],note}};
+  const cloud=await first([marked],'convert','cloud');
+  assert.equal(cloud.note,note);
+  assert.equal(markComment(cloud,'Task',0),note);
+  assert.equal(markComment({...cloud,note:undefined,label:'Previous label'},'Task',1),'Previous label');
+  assert.equal(markComment({...cloud,note:undefined},'Task',1),'');
+  assert.equal(markComment({...cloud,kind:'text'},'Task',0),'Task');
+  assert.equal((await first([marked],'insert')).note,note);
+  assert.equal((await first([marked],'split')).note,note);
+  assert.throws(()=>checkedTaskShape({...cloud,note:'а'.repeat(1001),additional:[]}));
 });
 test('Destination, pressure, scale, rotation, coordinate and ring bounds',()=>{
   const points=line.shape.points;

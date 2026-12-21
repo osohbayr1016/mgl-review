@@ -657,3 +657,64 @@ Team Worker 2db70faa on 98d616d3 adds the private ReviewTasks.list entrypoint fo
 
 - The local drawing QA commit `79f70c45161be5cec583ffa1ee9bfa138cec029e` follows `597fafdd626763ce176828d939897887a25043ce` on origin/main. The next commit collects 31 modified and 186 new files covering the local pilot, cloud services and migrations, viewer, Revit bridge, tests, documentation and synthetic HTML and MP4 demo.
 - This checkpoint covers source control only. The last documented Pages release remains `5111b5ad`. Next check the push workflow on GitHub and validate the bridge setup on a clean employee workstation with an authorized project.
+
+## Sheet performer as default assignee — 2026-12-18
+
+- Released Pages `541a8b26-b789-4528-9963-58d788d16f3d` over `5111b5ad` from the working tree based on `619e5cd0a0148fa7ccbccc289343cb4e262df917`. Preserve the 1,306-file distribution in `.wrangler/performer-1218/pages/dist`. Only static/workspace.js, static/assignee-search.mjs, static/revit-title.mjs and static/chatgpt-review.mjs changed. The existing Pages Worker, installer, PDF engines, ERP and database were preserved. No Git commit or push.
+- Refresh open tabs. Each new markup and previewed group of imported findings uses the person on that sheet's Гүйцэтгэсэн row when exactly one eligible account matches. The reviewer can change the person or choose No assignee. Only explicit submission assigns a correction. An empty row never falls back to the architect or checker.
+- Hosted PDF text is read on demand, including previously uploaded drawings. The local FastAPI pilot indexes new PDFs. Next verify recognition on an authorized drawing set with populated title blocks, including varied Revit font encodings. Scans and outlines still require manual selection.
+
+## Completed cards in Corrections — 2026-12-18
+
+- Released Pages `472e3bf9-0d4c-4e1b-9ee1-53641b1a927b` over `541a8b26` from local base `619e5cd`. Preserve the 1,306 files in `.wrangler/done-cards-1218/pages/dist`. Only static/workspace.js and static/workspace.css changed. No Worker source, schema, ERP, commit or push changes.
+- Refresh open tabs. In Corrections, approval moves the entire green Done card below all remaining work and unassigned markups. Both groups keep ascending correction numbers. Mark done still leaves the item awaiting review. Keep the My work queue and drawing colors independent.
+- Next verify the order on an authorized multi-employee drawing with a long filtered list.
+
+## Smooth markup navigation — 2026-12-18
+
+- Released Pages `11fa1488-cce0-4e1c-84c7-a4245ecc31a6` over `472e3bf9` from base `619e5cd`. Preserve the 1,306 files in `.wrangler/markup-motion-1218/pages/dist`. Only static/workspace.js and static/geometry.mjs changed. All 15 sampled public asset hashes matched. No Worker source, ERP, migration, Git commit or push changes.
+- Refresh open tabs. The right sidebar slides and zooms to marks on the same sheet. On another sheet it scrolls through the stack before closing in. This includes My markups, All markups and the draft list. Wheel or pointer input interrupts the trip. Reduced motion lands immediately.
+- Next measure frame times and thumbnail availability on an authorized large drawing set with cold caches. Preserve the shared tree's task bounds logic when combining viewer releases.
+
+## MGL Review Studio — 2026-12-18
+
+- Published Pages `fca067b7-0d30-4df0-afaf-910de54d6998` over `11fa1488` on local base `619e5cd`. The 1,306-file bundle is in `.wrangler/studio-1218/pages/dist`. Only index.html, static/workspace.js, static/workspace.css and static/review-preview.png changed. The Review Worker, bridge ZIP, PDF engines and bindings are unchanged. No Review commit or push. The subsequent Pages release `d76e4a62` retained the branding and passed all 15 production smoke groups again. Use the latest active bundle for future releases.
+- Use **MGL Review Studio** throughout Review and its ERP entry points. Keep **Login with System**. The ERP sign-in form shows this product name for a valid Review handoff. The general ERP sign-in page keeps its own heading. The installed Revit Add-Ins panel is still called MGL Review.
+- Refresh open tabs. The next employee check is a complete sign-in and return to a permitted drawing, then receipt of a new ERP correction notification. No production employee session was used.
+
+## Multiple markups in one task — 2026-12-18
+
+- Published Pages `d76e4a62-b289-470a-a977-eee22875e5af` over `fca067b7` from local base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. Preserve the 1,306 files in `.wrangler/task-1218/pages/dist`. Eight viewer files and the Pages Worker changed. The bundle retains the Studio name, completed-card ordering, smooth navigation, bridge archive, renderer versions and bindings. No migration, separate Worker, ERP, commit or push changes.
+- Refresh open tabs. Corrections → Create task starts with Pin. Change tools or draw repeatedly on the same sheet. Add optional labels, enter one instruction, choose one assignee and use Assign task. Add markups to this task extends a single draft or active correction. Each task has one number, conversation, schedule and approval. Select any member or use Show all. Independent drafts still work.
+- The current scope is one revision, sheet and layer, up to 50 marks and one image within existing request limits. Next verify a complete assignment and approval with two authorized employees and a dense real drawing, including the ERP receipt.
+
+## Draft visibility on the sheet — 2026-12-18
+
+- Released Pages `db088f92-ced9-44b6-af72-ccba790423e4` over `d76e4a62` from base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. Preserve the 1,306 files in `.wrangler/draft-status-1218/pages/dist`. Only index.html, static/workspace.js and static/workspace.css changed. The release excludes concurrent changes to task creation. No Worker source, ERP, migration, Git commit or push changes.
+- Refresh open tabs. The amber **Not published** label remains visible when the editor closes. **Unsaved edit** marks a local edit of a published item. The panel identifies the current action to share it. Live viewers can see a temporary sketch. A pending or failed submission keeps its label. Imported suggestions have a Draft prefix on the sheet.
+- Next check crowded overlapping marks on an authorized drawing and on a physical touch device.
+
+## One task across PDF sheets — 2026-12-18
+
+- Published Pages `5951be48-196b-4f2c-be8e-3132598ba084` over `db088f92` on local Git base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. The 1,306-file bundle in `.wrangler/pdf-task-1218/pages/dist` changes the Pages Worker and seven viewer files. It preserves the renderer, bridge archive, bindings, draft status labels and Studio branding. No migration, Team Worker, ERP, commit or push changes.
+- Refresh open tabs. One PDF task starts with the first mark. Continue drawing across sheets, enter the common instruction, select one person and use Assign task once. Optional labels stay with each shape. The task panel and thumbnails show counts. My work opens a sheet directly. Choosing an individual mark focuses it. Edit task supports removing the original sheet. The task retains one number, discussion, deadline and approval.
+- Scope is a single immutable PDF revision and markup layer with a maximum of 500 marks, one image and existing request limits. The browser tab retains the draft. Existing separate tasks stay separate. Separate markups supports independent notes and is selected automatically for members with no eligible recipient.
+- Next verify a full round trip with two authorized employees, an ERP notification and a dense real drawing on a touch device.
+
+## Compact task editor — 2026-12-18
+
+- Published Pages `77ab3da5-90e0-4083-80fc-5238f101050a` over `5951be48` from Git base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. Preserve the 1,306 files in `.wrangler/simple-task-1218/pages/dist`. Only index.html, static/workspace.js and static/workspace.css changed in the distribution. No Worker code, bindings, ERP, schema, commit or push changes.
+- Refresh open tabs. Draw on any sheet, enter the instruction, choose the recipient and assign once. The New task form has three default buttons. Options opens mark editing, additional pins, quick comments, priority, deadline and discard. Draft status moved to the header. The selected tool can still request drawing text or a link. Existing My work navigation remains unchanged.
+- Next check the compact editor on an actual phone with the software keyboard open and confirm the first real assignment with two authorized employees.
+
+## Individual notes in a PDF task — 2026-12-18
+
+- Published Pages `a4212c62-dc45-4c06-891b-5e79069dcd2e` over `77ab3da5` from Git base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. The scoped distribution is in `.wrangler/mark-notes-1218/pages/dist` with 1,306 files. Six public files and the Worker changed. Existing bindings, ERP and schema are unchanged. No commit or push.
+- Refresh the drawing tab. Draw a mark or choose it with Select or the picker next to Markup note. The optional note belongs to that mark. Task instructions and the recipient apply to the whole PDF task. The recipient can open a sheet, read the individual notes and click a row to locate its mark. Drag the lower handle to change list height or the left handle to change desktop panel width. Double-click to reset.
+- Next verify entry with an actual mobile keyboard and check a dense authorized multi-sheet drawing with two employees.
+
+## Removing a published mark — 2026-12-18
+
+- Published Pages `0b392e4d-97f0-44af-b30d-0542ff8faead` over `a4212c62` from Git base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. Preserve all 1,306 files in `.wrangler/remove-marks-1218/pages/dist`. Only the Pages Worker, index.html, static/workspace.js and static/workspace.css changed. No schema, bindings, ERP, commit or push changes.
+- A member who assigned work can withdraw their open assignment. Open a task and use the trash beside a mark to remove just that mark, or use Select and the canvas trash or Delete key. The separate trash on the Corrections card confirms withdrawal of the whole task. No existing customer data was deleted during testing.
+- Next check discoverability on a dense drawing and real touch screen with authorized accounts.

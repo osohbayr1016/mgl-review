@@ -1,4 +1,5 @@
 import {bounds,world} from './markup-geometry.mjs';
+import {taskShapes,taskSheets} from './markup-model.mjs';
 
 export function pendingReviews(items,actor){
   return items.filter(i=>actor.role==='reviewer'&&i.reviewer===actor.id&&i.assignee!==actor.id&&
@@ -11,11 +12,27 @@ export function completionNote(issue){
 
 // Use one normalized crop on both sheets. Keep edge pins inside the visible area.
 export function reviewRegion(shape,page){
-  const b=bounds(world(shape,page,true));
+  const parts=taskShapes(shape).map(part=>world(part,page,true));
+  const b=bounds(parts.flat());
   const x=b.x/page.width,y=b.y/page.height;
   const size=Math.min(1,Math.max(.24,1.5*b.width/page.width,1.5*b.height/page.height));
   const start=center=>Math.min(1-size,Math.max(0,center-size/2));
-  return {left:start(x),top:start(y),size,x,y};
+  const region={left:start(x),top:start(y),size,x,y};
+  if(parts.length>1)region.marks=parts.map(points=>{
+    const center=bounds(points);
+    return {x:center.x/page.width,y:center.y/page.height};
+  });
+  return region;
+}
+
+export function reviewMarkers(region,full=false){
+  const {left,top,size}=full?{left:0,top:0,size:1}:region;
+  return (region.marks??[region]).map(point=>{
+    const marker=document.createElement('span');
+    marker.style.left=100*(point.x-left)/size+'%';
+    marker.style.top=100*(point.y-top)/size+'%';
+    return marker;
+  });
 }
 
 function showSheet(panel,image,region,full){
@@ -26,10 +43,7 @@ function showSheet(panel,image,region,full){
   image.style.width=100/size+'%';
   image.style.left=-100*left/size+'%';
   image.style.top=-100*top/size+'%';
-  const marker=document.createElement('span');
-  marker.style.left=100*(region.x-left)/size+'%';
-  marker.style.top=100*(region.y-top)/size+'%';
-  frame.append(image,marker);
+  frame.append(image,...reviewMarkers(region,full));
   panel.replaceChildren(frame);
 }
 
@@ -136,15 +150,33 @@ export function createApprovalQueue({$,api,name,change,evidenceLink,refreshWork,
       message.textContent=pending?'':issue.status==='approved'?'Баталсан.':
         issue.status==='revision_requested'?'Дахин засуулахаар буцаасан.':'Энэ засвар батлах төлөвт байхгүй.';
       next.hidden=pending;
-      const loaded=await previews(issue,signal);
-      if(signal.aborted)return;
-      ready=loaded;
-      retry.hidden=ready;
-      if(pending){
-        current=issue;
-        request.hidden=false;
-        submit.hidden=!ready;
+      const sheets=taskSheets(issue);
+      const picker=document.createElement('select');
+      picker.setAttribute('aria-label','Засварын хуудас');
+      if(sheets.length>1){
+        control('Drawing').textContent=item.title+' · '+sheets.length+' хуудас ';
+        for(const sheet of sheets)picker.add(new Option(sheet.page+'-р хуудас · '+taskShapes(sheet.shape).length+' тэмдэглэгээ'));
+        control('Drawing').append(picker);
       }
+      async function selectSheet(){
+        if(saving)return;
+        picker.disabled=true;
+        ready=false;
+        submit.hidden=feedback.hidden;
+        control('Warning').hidden=true;
+        const loaded=await previews(sheets[picker.selectedIndex]??issue,signal);
+        if(signal.aborted)return;
+        picker.disabled=false;
+        ready=loaded;
+        retry.hidden=ready;
+        if(pending){
+          current=issue;
+          request.hidden=false;
+          submit.hidden=!ready&&feedback.hidden;
+        }
+      }
+      picker.onchange=selectSheet;
+      await selectSheet();
     }catch(error){
       if(signal.aborted)return;
       message.textContent=[403,404].includes(error.status)?'Засвар устсан эсвэл хандах эрхгүй байна.':'Засварыг ачаалж чадсангүй.';

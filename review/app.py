@@ -58,6 +58,9 @@ class EditMarkup(BaseModel):
 class ExpectedVersion(BaseModel):
     version: int = Field(strict=True,ge=0)
 
+class RemoveTaskMark(ExpectedVersion):
+    index: int = Field(strict=True,ge=0)
+
 class SheetReview(ExpectedVersion):
     page: int = Field(strict=True, ge=1)
     status: str
@@ -314,8 +317,10 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
         return with_store(lambda s:s.edit(issue,a,body.version,body.instruction,body.shape,body.priority,body.due))
     @app.delete('/api/issues/{issue}/markup')
     def delete_markup(issue,body:ExpectedVersion,a=Depends(actor)):
-        if a.profile['role']!='reviewer':raise PermissionError('Reviewer required')
         return with_store(lambda s:s.delete_markup(issue,a,body.version))
+    @app.delete('/api/issues/{issue}/task-mark')
+    def remove_task_mark(issue,body:RemoveTaskMark,a=Depends(actor)):
+        return with_store(lambda s:s.edit(issue,a,body.version,remove_index=body.index))
     @app.post('/api/issues/{issue}/transition')
     def transition(issue,body:Transition,a=Depends(actor)):
         if body.target in ('approved','revision_requested') and a.profile['role']!='reviewer':raise PermissionError('Reviewer required')

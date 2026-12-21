@@ -1,10 +1,10 @@
 import {mentionEditor,markMentions} from './mentions.mjs';
-import {compareAssigneeNames,createAssigneeSearch} from './assignee-search.mjs';
+import {compareAssigneeNames,createAssigneeSearch,matchPerformer} from './assignee-search.mjs';
 import {selectScreenshot,dataURL} from './reply-screenshot.mjs';
-import {names,freehand,multi,single,limits,checkedShape} from './markup-model.mjs';
+import {names,freehand,multi,single,limits,checkedShape,checkedTaskShape,taskShapes,taskSheets,maxTaskMarkups,markComment} from './markup-model.mjs';
 import {bounds,toPage,world,moveVertex,dragItems,duplicate,manipulate,selectedIds} from './markup-geometry.mjs';
 import {shapeElement as drawMarkup,selectionLayer} from './markup-svg.mjs';
-import {createPalette,setupCommands,showProperties,navigationControl} from './markup-controls.mjs';
+import {createPalette,setupCommands,showProperties,navigationControl,textKinds} from './markup-controls.mjs';
 import {catalogReview,createSheetReviews} from './sheet-reviews.mjs';
 import {createApprovalQueue} from './approval-queue.mjs';
 import {createSplitView} from './split-view.mjs';
@@ -16,7 +16,7 @@ import {createSmartSync,sameTarget} from './revit-sync.mjs';
 import {createRevisionCheck} from './revision-check.mjs';
 import {sketchOf,checkedSketch,sketchShape} from './sketch.mjs';
 import {LiveClient,PollingClient,onlinePeople,sameViewport} from './live.mjs';
-import {forward,inverse,dimensions,pageBounds,pageDistance,viewportTiles,viewportRasterLevel} from './geometry.mjs';
+import {forward,inverse,dimensions,pageBounds,pageDistance,viewportTiles,viewportRasterLevel,markupSteps,markupFrame} from './geometry.mjs';
 import {createScaleDialog} from './scale-dialog.mjs';
 import {scaleStore,scaleLabel,dimensionFields,snappedPoint,distanceText,pointMM,nearestTick,tickReference,forSegment} from './page-scale.mjs';
 const browserPDF = document.documentElement.dataset.renderer === 'browser';
@@ -24,6 +24,7 @@ const projectPath=id=>'/projects/'+encodeURIComponent(id);
 const projectRoute=/^\/projects\/([a-f0-9]{32})\/?$/;
 const folderPath=id=>'/folders/'+encodeURIComponent(id);
 const folderRoute=/^\/folders\/([a-f0-9]{32})\/?$/;
+const appName=document.querySelector('meta[name=application-name]').content;
 const reviewProjectPath=id=>'/erp-projects/'+id;
 const reviewProjectRoute=/^\/erp-projects\/([1-9][0-9]{0,14})\/?$/;
 const embedRoute=/^\/embed\/([1-9][0-9]{0,14})(?:\/folders\/([a-f0-9]{32}))?\/?$/;
@@ -42,12 +43,13 @@ function pdfRenderer(){
 const $=id=>document.getElementById(id), el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
 const assigneeSearch=createAssigneeSearch({picker:$('assigneePicker'),trigger:$('assignee'),value:$('assigneeValue'),
  menu:$('assigneeMenu'),input:$('assigneeSearch'),list:$('assigneeSuggestions'),status:$('assigneeSearchStatus'),el,
- onSelect:id=>{draft.assignee=id;updateDraftDetails();syncAssignSubmit();}});
+ onSelect:id=>{const form=draftForm();delete form.fromSheet;form.assignee=id;updateDraftDetails();syncAssignSubmit();}});
 const view=$('viewport'),sheetFrame=$('sheetFrame');let me,employees=[],members=[],docs=[],revisions=[],doc,rev,manifest,page,issues=[],selected,draft,gesture,zoom=1,frame=0,navigation=0,revisionLoad=0,issueLoad=0;
 const sheetTurn=createSheetTurn(sheetFrame);
 const sharedDrafts=new WeakSet();
 const reactions=createReactions({api,name:id=>name(id),user:()=>me.id,notify:t=>notify(t),redraw:()=>{if(page)renderOverlay();}});
 const sheetDrafts=new Map(), savingDrafts=new Set(), draftImageURLs=new WeakMap();
+const revisionDrafts=new Map();
 let activeDrafts,pendingMarkupImage,draftEntries=[];
 let layers, customPdfLayers=false;
 const layerStyle=item=>layers?.style(item?.layer_id);
@@ -177,30 +179,88 @@ function quickComments(input){
  if(quickPhrases)bar.refresh();
  return bar;
 }
-function standaloneDraft(){
- return draft?.editing?draft.editing.standalone:!draft?.assignee;
+// Geometry and undo stay local to a sheet. Form data belongs to the revision.
+function draftForm(item=draft,state=activeDrafts){
+ return item?.taskId?state.tasks[item.taskId]:item;
 }
+function taskEntries(item=draft,state=activeDrafts){
+ if(!item?.taskId)return [{item,state,number:state.number}];
+ return [...state.pdf.sheets.values()].flatMap(sheet=>sheet.items
+  .filter(i=>i.taskId===item.taskId).map(item=>({item,state:sheet,number:sheet.number})))
+  .sort((a,b)=>a.number-b.number);
+}
+function taskItems(item=draft,state=activeDrafts){
+ return taskEntries(item,state).map(entry=>entry.item);
+}
+function pdfTask(){
+ if(composingTask())return draft;
+ if($('markupMode').value!=='task')return null;
+ return draftEntries.find(({item})=>item.taskId&&!item.editing)?.item;
+}
+function draftComment(item,state=activeDrafts){
+ if(!item.taskId)return item.instruction;
+ const form=draftForm(item,state);
+ return markComment(item.shape,form.instruction,form.first?item.id!==form.first:item!==taskItems(item,state)[0]);
+}
+function composingTask(){
+ return draft?.taskId&&reviewPanel.dataset.view==='draft';
+}
+function standaloneDraft(){
+ return draft?.editing?draft.editing.standalone:!draft?.taskId&&!draft?.assignee;
+}
+function draftStatus(item){
+ return item.editing?'Unsaved edit':'Not published';
+}
+function showTaskOptions(open){
+ $('taskOptions').setAttribute('aria-expanded',String(open));
+ $('draft').classList.toggle('simple-task',!!draft?.taskId&&!open);
+ if(open)syncAssignSubmit();
+ else $('taskMarks').replaceChildren();
+}
+$('taskOptions').onclick=()=>showTaskOptions($('taskOptions').getAttribute('aria-expanded')!=='true');
 function syncAssignSubmit(){
+ const form=draftForm(),task=!!draft?.taskId;
  const editing=draft?.editing, saving=savingDrafts.has(draft?.id)||!!draft&&!drawable(draft);
  const standalone=standaloneDraft(), assign=!editing&&!standalone;
- const label=assign?'Assign correction':'Save markup';
+ const label=task?(editing?'Save task':'Assign task'):assign?'Assign correction':'Save markup';
  setIcon($('assignSubmit'),assign?'assign':'check',label).append(document.createTextNode(label));
+ if(draft){
+  const pending=savingDrafts.has(draft.id);
+  $('draftStatus').textContent=pending?'Saving…':task&&!editing?'Draft':draftStatus(draft);
+  $('draftHint').textContent=pending?'Waiting for confirmation.':editing
+   ?'Others still see the saved version. Choose '+label+' to share your changes.'
+   :task?'Keep drawing on any sheet. Assign task sends all marks together.':'Others may see a live preview. Choose '+label+' to publish.';
+ }
  const showAssignee=!!draft&&!editing?.standalone;
- $('assigneeLabel').textContent=editing?'Assigned to':'Add people';
- $('assigneeHelp').hidden=!!editing;
- const sharesDrawing=!editing&&browserPDF&&draft?.assignee&&me.projects&&!members.includes(draft.assignee);
- $('assigneeHelp').textContent=sharesDrawing?'Assigning this correction also shares this PDF with the selected person.':
-  'The person you assign can edit this markup and its comment.';
+ $('instructionLabel').textContent=task?'Task instructions':'Markup comment';
+ $('assigneeLabel').textContent=editing?'Assigned to':task?'Assign to':'Add people';
+ const sharesDrawing=!editing&&browserPDF&&form?.assignee&&me.projects&&!members.includes(form.assignee);
+ $('assigneeHelp').hidden=!!editing||task&&!sharesDrawing;
+ $('suggestedPerson').hidden=!(task&&form.fromSheet&&form.assignee);
+ let help=sharesDrawing?'Assigning this correction also shares this PDF with the selected person.':
+  task?'Choose one person for all markups.':'The person you assign can edit this markup and its comment.';
+ if(form?.fromSheet){
+  if(form.assignee)help=sharesDrawing?'From “Гүйцэтгэсэн”. Assigning also shares this PDF.':'From “Гүйцэтгэсэн”. You can change or clear this selection.';
+  else if(currentSheet.readingPerformer&&currentSheet.performerId===undefined)help='Checking “Гүйцэтгэсэн”…';
+ }
+ $('assigneeHelp').textContent=help;
  $('assigneeField').hidden=!showAssignee;
  assigneeSearch.setEnabled(showAssignee&&!editing&&!saving);
+ if(task&&!form.assignee&&!$('assignee').disabled)$('assigneeValue').textContent='Select a person';
  $('instruction').required=!standalone;
- $('instruction').placeholder=standalone?(isEmojiPin(draft?.shape)?'Write a message…':'Note (optional)'):'Correction instruction';
- const canSetSchedule=!standalone&&(!editing||draft.assignee!==me.id);
+ $('instruction').placeholder=task?'What needs to change?':standalone?(isEmojiPin(draft?.shape)?'Write a message…':'Note (optional)'):'Correction instruction';
+ const canSetSchedule=!standalone&&(!editing||form.assignee!==me.id);
  for(const id of ['priority','due']){
   $(id).parentElement.hidden=!canSetSchedule;
   $(id).disabled=!canSetSchedule||saving;
  }
  for(const id of ['instruction','cancelDraft','assignSubmit'])$(id).disabled=saving;
+ if(task&&!form.assignee)$('assignSubmit').disabled=true;
+ $('makeTask').hidden=!draft||task||!!editing?.standalone||!!draft?.group||!editing&&$('markupMode').options[0].disabled;
+ $('makeTask').disabled=saving;
+ $('taskDraft').hidden=!task;
+ setIcon($('cancelDraft'),task?'trash':'close',task?(editing?'Discard changes':'Discard task draft'):'Cancel draft');
+ if(task)renderTaskDraft(saving);
 }
 function assigneeName(fullName,fallback){
  const [surname,...givenParts]=(fullName?.trim()||fallback).split(/\s+/);
@@ -220,6 +280,32 @@ function assigneeChoices(){
   (shared.has(person.id)||canShareDrawing||(erpDirectory&&person.management===true)))
   .map(({id,name,management})=>({id,name:name?.trim()||id,management,...assigneeName(name,id)}));
 }
+// Wait for a markup tool or finding preview before reading the original PDF.
+// Each physical sheet belongs to one revision and shares one pending lookup.
+async function loadPerformer(sheet){
+ if(!sheet)return;
+ if(sheet.performerId!==undefined)return sheet.performerId;
+ if(sheet.readingPerformer)return sheet.readingPerformer;
+ const id=rev,signal=revisionOpening?.signal;
+ const read=browserPDF?pdfRenderer().then(pdf=>pdf.revitLabel(id,sheet.number,signal)).then(label=>label?.performer)
+  :Promise.resolve(manifest.performers?.[sheet.number]);
+ sheet.readingPerformer=read.then(name=>{
+  if(signal?.aborted||sheetByNumber.get(sheet.number)!==sheet)return;
+  const person=name&&matchPerformer(name,assigneeChoices());
+  sheet.performerId=person?.id??'';
+  return sheet.performerId;
+ }).catch(()=>{}).finally(()=>{sheet.readingPerformer=null;});
+ return sheet.readingPerformer;
+}
+async function suggestPerformer(sheet,item){
+ const id=await loadPerformer(sheet);
+ if(item!==draftForm()||!item.fromSheet||item.assignee||savingDrafts.has(draft.id))return;
+ // Never close a search or change its results under the user's pointer.
+ if(!id||!$('assigneeMenu').hidden)delete item.fromSheet;
+ else setAssigneeOptions(id);
+ syncAssignSubmit();
+ saveSheetDrafts(activeDrafts);
+}
 function setAssigneeOptions(value=''){
  if(draft?.editing){
   const assigned=draft.editing.standalone?null:{id:value,label:assigneeName(name(value),value).label};
@@ -227,8 +313,16 @@ function setAssigneeOptions(value=''){
   return;
  }
  const choices=assigneeChoices();
+ const form=draftForm();
+ if(form.fromSheet&&!value){
+  const source=sheetByNumber.get(form.sourcePage)??currentSheet;
+  if(source.performerId===undefined)suggestPerformer(source,form);
+  else if(source.performerId)value=source.performerId;
+  else delete form.fromSheet;
+ }
  const assigned=choices.find(person=>person.id===value);
- draft.assignee=assigned?.id??'';
+ if(value&&!assigned)delete form.fromSheet;
+ form.assignee=assigned?.id??'';
  assigneeSearch.setChoices(choices,assigned);
 }
 function updateFileName(input){
@@ -284,6 +378,7 @@ changeEmoji.onclick=()=>{
 };
 const toolButtons=[...document.querySelectorAll('[data-tool]')];
 const commentTools=new Set(['cloud','text','callout']);
+const taskTextTools=new Set(['text','textbox','callout','cloudCallout','sticky','bookmark']);
 let markupTool='pan',chosen=[],vertex=null,pathDraft=null,lastCommand,symbolTemplate,pendingCommand;
 let fitView=true,singlePage=false;
 
@@ -348,6 +443,69 @@ sheetsHandle.addEventListener('keydown',event=>{
  saveSheetsWidth(resizeSheets(next));
 });
 
+// Each sheet rebuilds its list. Restore the preferred size for the new one.
+function reviewResizer(handle,list=null){
+ const height=!!list,axis=height?'clientY':'clientX',direction=height?1:-1;
+ const key=height?'task-list-height':'review-width',target=list??reviewPanel;
+ const minimum=height?56:318;
+ const maximum=()=>Math.max(minimum,height?Math.round(innerHeight*.65):Math.min(600,innerWidth-660));
+ const size=()=>Math.round(target.getBoundingClientRect()[height?'height':'width']);
+ let preferred,drag;
+ try{preferred=Number(localStorage.getItem('mgl-review:'+key));}catch{}
+ function apply(value){
+  const max=maximum();
+  const pixels=value>0?Math.max(minimum,Math.min(max,Math.round(value))):0;
+  if(pixels)target.style.setProperty('--'+key,pixels+'px');
+  else target.style.removeProperty('--'+key);
+  const current=pixels||Math.max(minimum,size());
+  handle.setAttribute('aria-valuemin',minimum);
+  handle.setAttribute('aria-valuemax',max);
+  handle.setAttribute('aria-valuenow',current);
+  handle.setAttribute('aria-valuetext',current+' pixels');
+  return pixels;
+ }
+ function save(value){
+  preferred=apply(value);
+  try{localStorage.setItem('mgl-review:'+key,String(preferred));}catch{}
+ }
+ handle.onpointerdown=event=>{
+  if(!event.isPrimary||event.button!==0||drag)return;
+  event.preventDefault();
+  handle.focus({preventScroll:true});
+  handle.setPointerCapture(event.pointerId);
+  drag={id:event.pointerId,at:event[axis],initial:size()};
+  handle.dataset.dragging='';
+ };
+ handle.onpointermove=event=>{
+  if(event.pointerId!==drag?.id)return;
+  drag.value=apply(Math.max(minimum,drag.initial+direction*(event[axis]-drag.at)));
+ };
+ handle.onlostpointercapture=event=>{
+  if(event.pointerId!==drag?.id)return;
+  if(drag.value)save(drag.value);
+  drag=null;
+  delete handle.dataset.dragging;
+ };
+ handle.onkeydown=event=>{
+  let value=size();
+  if(event.key===(height?'ArrowDown':'ArrowLeft'))value+=24;
+  else if(event.key===(height?'ArrowUp':'ArrowRight'))value-=24;
+  else if(event.key==='Home')value=minimum;
+  else if(event.key==='End')value=maximum();
+  else return;
+  event.preventDefault();
+  save(Math.max(minimum,value));
+ };
+ handle.ondblclick=()=>save(0);
+ handle.refreshSize=()=>apply(preferred);
+ handle.onfocus=handle.refreshSize;
+ handle.refreshSize();
+}
+reviewResizer($('resizeReview'));
+window.addEventListener('resize',()=>{
+ for(const grip of reviewPanel.querySelectorAll('#resizeReview,.resize-marks'))grip.refreshSize();
+});
+
 function setPanel(toggle,visible){
  if(visible&&toggle===layerToggle)setPanel($('togglePages'),false);
  else if(visible&&(toggle===$('togglePages')||compactLayout.matches))setPanel(layerToggle,false);
@@ -398,6 +556,7 @@ $('resumeDraft').onclick=()=>{
 
 function setReviewView(section,reveal=false){
  const chat=section==='chat',wasChat=reviewPanel.dataset.view==='chat';
+ const leavingTask=composingTask()&&section!=='draft';
  const readingDrafts=section==='draft'||section==='drafts';
  if(page&&$('chatFindings').childElementCount){
   try{
@@ -407,11 +566,17 @@ function setReviewView(section,reveal=false){
   }catch{}
  }
  reviewPanel.dataset.view=section;
+ const task=section==='draft'&&draft?.taskId;
+ const status=$('draftVisibility');
+ if(task)$('panelTitle').after(status);
+ else $('makeTask').before(status);
+ $('draftHint').classList.toggle('sr-only',!!task);
+ syncTaskBadges();
  $('panelTitle').hidden=section==='list';
  if(section==='drafts')renderDraftList();
  else{
   $('draftList').replaceChildren();
-  $('panelTitle').textContent=chat?'ChatGPT drafts':section==='draft'?'Markup draft':'Details';
+  $('panelTitle').textContent=chat?'ChatGPT drafts':task?(draft.editing?'Edit task':'New task'):section==='draft'?'Markup draft':'Details';
  }
  $('chatPreview').hidden=!chat;
  $('chatResume').hidden=chat||readingDrafts||!$('chatFindings').childElementCount;
@@ -428,11 +593,13 @@ function setReviewView(section,reveal=false){
  $('resumeDraft').hidden=!draftEntries.length||readingDrafts;
  $('reviewBody').scrollTop=0;
  if(reveal)setPanel(reviewToggle,true);
+ if(leavingTask&&page)setMarkupTool('pan');
+ else if(page)syncPathHint();
  if(wasChat!==chat&&page){
   chatReview?.saveReview?.();
   renderOverlay();
  }
- scheduleMarkupTrash();
+ scheduleMarkupControls();
 }
 function showDrawing(){
  $('chatReviewButton').disabled=false;
@@ -490,9 +657,11 @@ function hideDrawingForPreparation(){
 }
 
 function syncViewerControls(){
- scheduleMarkupTrash();
+ scheduleMarkupControls();
  const canMarkUp=canCreateMarkup();
  $('addPin').disabled=!canMarkUp;
+ $('markupMode').disabled=!canMarkUp||!!savingDrafts.size;
+ $('taskGuide').hidden=$('markupMode').value!=='task';
  $('addPin').setAttribute('aria-pressed',String(markupTool==='pin'&&!measureMode));
  for(const button of toolButtons){
   const kind=button.dataset.tool;
@@ -527,6 +696,7 @@ function setMarkupTool(kind){
  if(!['pan','select','pdf'].includes(kind)&&!canCreateMarkup())return;
  if(kind==='dimension'&&!sheetScale()){openScale('dimension');return;}
  if(kind==='dimension')loadTicks();
+ if(!['pan','select','pdf','erase'].includes(kind))loadPerformer(currentSheet);
  if(measureMode||measurement){
   measureMode=measurement=null;
   if(page)renderSheetOverlay(currentSheet);
@@ -542,7 +712,7 @@ function setMarkupTool(kind){
  pathDraft=null;
  if(kind!=='symbol')symbolTemplate=null;
  markupTool=kind;
- if(kind!=='select'){chosen=draft?[draft.id]:[];vertex=null;}
+ if(kind!=='select'){chosen=draft&&activeDrafts?.items.includes(draft)?[draft.id]:[];vertex=null;}
  if(kind==='select'&&activeDrafts)chosen=selectedIds(activeDrafts.items,chosen);
  if(redraw&&page)renderSheetOverlay(currentSheet);
  syncObjectPanel();
@@ -604,6 +774,37 @@ $('addPin').onclick=()=>{
  if(compactLayout.matches)setPanel(reviewToggle,false);
  view.focus({preventScroll:true});
 };
+function drawTaskPin(){
+ setMarkupTool('pin');
+ if(compactLayout.matches)setPanel(reviewToggle,false);
+ view.focus({preventScroll:true});
+}
+$('markupMode').onchange=()=>{
+ if(activeDrafts){
+  activeDrafts.pdf.mode=$('markupMode').value;
+  saveSheetDrafts(activeDrafts);
+  setMarkupTool('pan');
+ }
+ syncViewerControls();
+};
+$('makeTask').onclick=safe(()=>{
+ if(!draft||draft.taskId||draft.editing?.standalone||!drawable(draft)||savingDrafts.size)return;
+ if(pathDraft||gesture||measurement)throw Error('Finish drawing first.');
+ updateDraftDetails();
+ const {instruction,assignee,fromSheet,priority,due}=draft;
+ draft.taskId=crypto.randomUUID();
+ activeDrafts.tasks[draft.taskId]={instruction,assignee,fromSheet,priority,due,sourcePage:page.page,first:draft.id};
+ selectDraft(draft);
+ saveSheetDrafts(activeDrafts);
+ drawTaskPin();
+});
+$('moreMarks').onclick=drawTaskPin;
+$('taskDetails').onclick=()=>{
+ if(!composingTask())return;
+ setMarkupTool('pan');
+ setPanel(reviewToggle,true);
+ $('instruction').focus();
+};
 $('railWork').onclick=()=>$('myWork').click();
 $('railSheets').onclick=()=>$('togglePages').click();
 document.addEventListener('keydown',event=>{
@@ -622,7 +823,7 @@ document.addEventListener('keydown',event=>{
  }
  if(event.key==='Delete'&&markupTool==='select'&&reviewPanel.dataset.view==='detail'&&canDeleteMarkup(selected)){
   event.preventDefault();
-  confirmMarkupDeletion(selected);
+  deleteSelectedMark(selected);
   return;
  }
  const tool=toolButtons.find(button=>button.getAttribute('aria-keyshortcuts')===event.key.toUpperCase());
@@ -924,7 +1125,7 @@ function showPdfView(viewer,unavailable=null,folder=null){
  $('folderHome').href=folder?(embeddedProject?catalogProjectPath:parentProject?reviewProjectPath(parentProject):'/'):'/';
  const title=unavailable?unavailable+' unavailable':folder?.title??me.projectNames?.[catalogProjectKey]??'Review PDFs';
  $('catalogTitle').textContent=title;
- document.title=title+' · MGL Review';
+ document.title=title+' · '+appName;
  $('catalogErrorBack').hidden=!unavailable||Boolean(embeddedProject&&!embeddedFolder);
  $('catalogErrorBack').href=embeddedProject?catalogProjectPath:'/';
  if(unavailable){
@@ -1021,7 +1222,8 @@ $('logout').onclick=safe(async()=>{
   try{
    const storage=window[kind];
    for(const key of Object.keys(storage)){
-    if(key.startsWith(chatDraftPrefix(me.id))||kind==='sessionStorage'&&key.startsWith('mgl-draft:'))storage.removeItem(key);
+    if(key.startsWith(chatDraftPrefix(me.id))||kind==='sessionStorage'&&
+       (key.startsWith('mgl-draft:')||key.startsWith('mgl-tasks:')))storage.removeItem(key);
    }
   }catch{}
  }
@@ -1056,7 +1258,7 @@ async function openDocument(id,preferredRev,preferredPage,file,prepared){
  const parent=folders.find(folder=>folder.id===nextDoc.folder_id);
  $('catalogBack').href=parent?folderPath(parent.id):'/';
  $('catalogBack').textContent=parent?'Back to folder':'All PDFs';
- document.title=nextDoc.title+' · MGL Review';
+ document.title=nextDoc.title+' · '+appName;
  $('upload').disabled=true;
  showPdfView(true);
  if(browserPDF){
@@ -1184,6 +1386,7 @@ async function openRevision(id,preferredPage,prepared,file){
   api,pdf,icon,signal:revisionOpening.signal,objects:layerObjects,apply:applyAssignments,redraw:redrawPDFLayers,
   repaint:()=>{
    renderOverlay();syncAssignSubmit();syncViewerControls();
+   if(reviewPanel.dataset.view==='list')renderList();
    if(selected&&reviewPanel.dataset.view==='detail'&&!$('detail').contains(document.activeElement))renderDetail();
   },
   output:async options=>{
@@ -1407,7 +1610,7 @@ function layoutSheet(sheet){
 }
 function layoutSheets(){
  sheetFrame.style.setProperty('--sheet-zoom',zoom);
- scheduleMarkupTrash();
+ scheduleMarkupControls();
  for(const sheet of visibleSheets){
   for(const note of sheet.overlay.querySelectorAll('.markup-note'))note.positionNote(zoom,sheet.rotation);
   for(const badge of sheet.overlay.querySelectorAll('.correction-number'))badge.positionNumber(zoom,sheet.rotation);
@@ -1425,7 +1628,7 @@ function firstSheetAt(y){
  return low;
 }
 function sheetAt(y){
- if(singlePage)return currentSheet;
+ if(singlePage&&!markupMotion?.across)return currentSheet;
  const index=firstSheetAt(y);
  const next=sheets[index],previous=sheets[index-1];
  if(!next)return previous;
@@ -1433,7 +1636,7 @@ function sheetAt(y){
  return y-previous.stage.getBoundingClientRect().bottom<next.stage.getBoundingClientRect().top-y?previous:next;
 }
 function trackScroll(){
- if(view.scrollTop===observedScrollTop)return;
+ if(markupMotion||view.scrollTop===observedScrollTop)return;
  observedScrollTop=view.scrollTop;
  if(singlePage)return;
  trackSheet=true;
@@ -1469,12 +1672,12 @@ async function ensureSheet(sheet){
  return sheet.loading;
 }
 function clearDrawingRaster(){
+ cancelSheetScroll(false);
  sheetTurn.stop();
  picker.reset();
  sheetProgress.reset();
  detailTarget=null;
  detailProgress.reset();
- cancelSheetScroll();
  cancelLookahead();
  for(const sheet of sheets)clearTiles(sheet);
  visibleSheets.clear();
@@ -1507,6 +1710,7 @@ function clearTiles(sheet,retain=false){
  }
  for(const [key,tile] of sheet.active)removeTile(sheet,key,tile,retain);
  sheet.overlay.replaceChildren();
+ clearDraftBadges(sheet);
 }
 function releaseTile(tile){
  tile.renderAbort?.abort();
@@ -1633,7 +1837,8 @@ function draw(){
   if(nearest.spec&&nearest!==currentSheet)activateSheet(nearest);
  }
  const nextVisible=new Set(),rects=new Map();
- const first=singlePage?currentSheet.index:firstSheetAt(top),end=singlePage?first+1:sheets.length;
+ const onlyCurrent=singlePage&&!markupMotion?.across;
+ const first=onlyCurrent?currentSheet.index:firstSheetAt(top),end=onlyCurrent?first+1:sheets.length;
  for(let i=first;i<end;i++){
   const sheet=sheets[i],rect=sheet.stage.getBoundingClientRect();
   if(rect.top>=bounds.bottom)break;
@@ -1689,7 +1894,7 @@ function drawSheet(sheet,b,bounds){
   drawBrowserSheet(sheet,clip,desired,t);
   return;
  }
- const level=spec.levels.find(l=>l.scale>=desired)||spec.levels.at(-1);
+ const level=markupMotion?low:spec.levels.find(l=>l.scale>=desired)||spec.levels.at(-1);
  if(sheet===currentSheet&&!fitView&&level!==low){
   // The local renderer also prefetches a one-tile margin outside the view.
   detailTarget={sheet,tiles:rasterTiles(level,viewportTiles(level,clip,zoom,t))};
@@ -1715,8 +1920,13 @@ function rasterTiles(level,bounds){
 function drawBrowserSheet(sheet,clip,desired,tileSize){
  const {spec,active}=sheet;
  const foreground=sheet===currentSheet;
- const moving=detailTimer||gesture?.pan;
+ const moving=markupMotion||detailTimer||gesture?.pan;
  const low=spec.levels[0];
+ // Passing sheets need only an existing fit image or a thumbnail.
+ if(markupMotion&&!foreground&&!customPdfLayers&&!sheet.preparedImage){
+  useSmallPreview(sheet,0);
+  return;
+ }
  if(useSmallPreview(sheet,desired)||!showPreparedSheet(sheet,foreground))return;
  const target=foreground&&(customPdfLayers||!fitView&&desired>spec.prepared*1.05)
   ?viewportRasterLevel(spec.levels,desired,clip,zoom,tileSize,visibleDetailBytes,spec.width,spec.height):low;
@@ -1896,13 +2106,14 @@ function fitZoom(){
  const gap=2*parseFloat(getComputedStyle(sheetFrame).paddingLeft);
  return Math.min((view.clientWidth-gap)/w,(view.clientHeight-gap)/h);
 }
-let sheetScroll;
-function cancelSheetScroll(){
+let sheetScroll,markupMotion;
+function cancelSheetScroll(interrupted=true){
  if(!sheetScroll)return;
  cancelAnimationFrame(sheetScroll);
  sheetScroll=0;
+ if(markupMotion)finishMarkupMotion(interrupted);
 }
-for(const event of ['wheel','pointerdown','keydown'])view.addEventListener(event,cancelSheetScroll,{passive:true});
+for(const event of ['wheel','pointerdown','keydown'])view.addEventListener(event,()=>cancelSheetScroll(),{passive:true});
 function scrollToSheet(smooth=false){
  cancelSheetScroll();
  const b=stage.getBoundingClientRect(),v=view.getBoundingClientRect();
@@ -1910,7 +2121,7 @@ function scrollToSheet(smooth=false){
  const dx=b.left+b.width/2-v.left-view.clientWidth/2,dy=b.top-v.top-gap;
  const x=view.scrollLeft,y=view.scrollTop;
  trackSheet=false;
- // Only ease nearby explicit jumps. Long jumps and exact markup focus stay direct.
+ // Ordinary page navigation only eases nearby jumps.
  const animate=smooth&&!singlePage&&Math.abs(dy)>2&&Math.abs(dy)<=view.clientHeight*1.25&&
   !matchMedia('(prefers-reduced-motion: reduce)').matches;
  const start=performance.now();
@@ -1926,6 +2137,7 @@ function scrollToSheet(smooth=false){
 }
 function fit(){
  if(!page)return;
+ cancelSheetScroll();
  sheetTurn.stop();
  cancelWheelZoom();
  resumeDetail(false);
@@ -1938,23 +2150,38 @@ function draftsForSheet(number){
  if(!me||!doc||!rev)return null;
  const key=`mgl-draft:${me.id}:${rev}:${number}`;
  if(!sheetDrafts.has(key)){
+  const pdfKey=`mgl-tasks:${me.id}:${rev}`;
+  if(!revisionDrafts.has(pdfKey)){
+   let saved;
+   try{saved=JSON.parse(sessionStorage.getItem(pdfKey));}catch{}
+   revisionDrafts.set(pdfKey,{key:pdfKey,sheets:new Map(),tasks:saved?.tasks??{},mode:saved?.mode??'task'});
+  }
+  const pdf=revisionDrafts.get(pdfKey);
   let saved;
   try{saved=JSON.parse(sessionStorage.getItem(key));}catch{}
   // Earlier versions stored a single draft at this key.
   const items=Array.isArray(saved?.items)?saved.items:saved?.shape?[{...saved,id:crypto.randomUUID()}]:[];
   const undo=saved?.undo??items.map(item=>({kind:'add',id:item.id}));
   const redo=(saved?.redo??[]).map(change=>change.kind?change:{kind:'add',id:change.id,item:change,index:items.length});
-  sheetDrafts.set(key,{key,items,selected:saved?.selected,undo,redo});
+  for(const [id,form] of Object.entries(saved?.tasks??{}))pdf.tasks[id]??=form;
+  for(const item of items)if(item.taskId)pdf.tasks[item.taskId]??={};
+  const state={key,number,pdf,items,selected:saved?.selected,undo,redo,tasks:pdf.tasks};
+  sheetDrafts.set(key,state);
+  pdf.sheets.set(number,state);
  }
  return sheetDrafts.get(key);
 }
 function saveSheetDrafts(state){
- const {key,items,selected,undo,redo}=state;
+ const {key,items,selected,undo,redo,tasks,pdf}=state;
  try{
+  sessionStorage.setItem(pdf.key,JSON.stringify({tasks,mode:pdf.mode}));
   if(items.length||undo.length||redo.length)sessionStorage.setItem(key,JSON.stringify({items,selected,undo:undo.slice(-60),redo:redo.slice(-60)}));
   else sessionStorage.removeItem(key);
  }catch{
-  try{sessionStorage.setItem(key,JSON.stringify({items,selected}));}
+  try{
+   sessionStorage.setItem(key,JSON.stringify({items,selected}));
+   sessionStorage.setItem(pdf.key,JSON.stringify({tasks,mode:pdf.mode}));
+  }
   catch{notify('Tab storage is full. Save your drafts before leaving this page.');}
  }
 }
@@ -1967,16 +2194,17 @@ function layerObjects(){
   layer:layerStyle(item).id,image:publishedImage(item)}));
  for(const sheet of sheets){
   const state=draftsForSheet(sheet.number);
-  for(const item of state?.items??[])list.push({item,state,id:item.id,issue:item.editing?.id,page:sheet.number,
+  for(const item of state?.items??[])list.push({item,state,instruction:draftComment(item,state),id:item.id,issue:item.editing?.id,page:sheet.number,
    layer:layerStyle(item).id,saving:savingDrafts.has(item.id),image:draftImageURL(item)});
  }
  return list;
 }
 function applyAssignments(assignments,change={}){
- const ids=new Set(change.items?.flatMap(i=>[i.id,i.issue]).filter(Boolean));
+ const ids=new Set(change.items?.flatMap(i=>[i.id,i.issue,i.item?.taskId]).filter(Boolean));
  const update=item=>{
   const id=item.editing?.id??item.id;
-  const layer=assignments?.[id]??(ids.has(id)?change.to:change.removed&&item.layer_id===change.removed?'base':null);
+  const moved=ids.has(id)||ids.has(item.taskId);
+  const layer=assignments?.[id]??(moved?change.to:change.removed&&item.layer_id===change.removed?'base':null);
   if(!layer||item.layer_id===layer)return false;
   item.layer_id=layer;
   return true;
@@ -1999,12 +2227,145 @@ function historyLocked(change){
  const item=change.item??activeDrafts.items.find(i=>i.id===change.id);
  return item&&!drawable(item);
 }
-function draftContext({number,item}){
- return 'Sheet '+number+' · '+(isEmojiPin(item.shape)?'Emoji':names[item.shape.kind]??'Markup');
+function markName(shape){
+ return isEmojiPin(shape)?shape.label:names[shape.kind]??'Markup';
+}
+function taskCount(n){
+ return n+' markup'+(n===1?'':'s');
+}
+function partLabel(shape,index){return (index+1)+'. '+markName(shape);}
+function usesDrawingLabel(shape){return textKinds.has(shape.kind)||isEmojiPin(shape);}
+function markNote(shape){
+ // Earlier tasks stored short notes in the optional label on non-text tools.
+ return shape.note??(usesDrawingLabel(shape)?'':shape.label??'');
+}
+function showMarkRow(button,shape,index){
+ const heading=partLabel(shape,index);
+ const note=markNote(shape).trim()||(!isEmojiPin(shape)&&shape.label?.trim());
+ button.replaceChildren(el('span',heading,'mark-kind'));
+ if(note)button.append(el('span',note,'mark-description'));
+ button.title=note?heading+' · '+note:heading;
+}
+function chooseTaskMark(item){
+ if(gesture||pathDraft||measurement)throw Error('Finish drawing first.');
+ setMarkupTool('select');
+ selectObjects([item.id]);
+ focusIssue({shape:item.shape,anchor:item.shape.points[0]},true);
+ $('markNote').focus();
+}
+$('markPicker').onchange=safe(()=>{
+ const item=activeDrafts.items.find(i=>i.id===$('markPicker').value&&i.taskId===draft.taskId);
+ $('markPicker').value=draft.id;
+ if(item)chooseTaskMark(item);
+});
+function draftContext({number,item,counts}){
+ return item.taskId?sheetSummary(counts):'Sheet '+number+' · '+markName(item.shape);
+}
+function sheetSummary(counts){
+ const values=Object.values(counts);
+ return values.length+' sheet'+(values.length===1?'':'s')+' · '+taskCount(values.reduce((a,b)=>a+b,0));
+}
+function taskSummary(issue){
+ if(issue.sheet_counts)return sheetSummary(issue.sheet_counts);
+ if(!issue.shape?.additional?.length)return 'Sheet '+issue.page;
+ return sheetSummary(Object.fromEntries(taskSheets(issue).map(i=>[i.page,taskShapes(i.shape).length])));
+}
+// A sheet row shows all its marks together. Only the active sheet needs individual controls.
+function sheetRows(groups,active,visit,renderPart){
+ const picker=el('div',null,'task-sheets');
+ for(const [number,items] of groups){
+  const row=action(null,()=>visit(number,items),'task-sheet');
+  row.dataset.sheet=number;
+  if(active!=null)row.setAttribute('aria-pressed',String(number===active));
+  row.append(el('span','Sheet '+number),el('span',taskCount(items.length)));
+  picker.append(row);
+ }
+ const items=groups.get(active);
+ if(!items)return [picker];
+ const list=el('div',null,'task-parts');
+ list.append(...items.map(renderPart));
+ const grip=el('div',null,'resize-marks');
+ grip.tabIndex=0;
+ grip.setAttribute('role','separator');
+ grip.setAttribute('aria-orientation','horizontal');
+ grip.setAttribute('aria-label','Resize markup list');
+ grip.title='Drag to resize the markup list. Double-click to reset.';
+ reviewResizer(grip,list);
+ return [picker,list,grip];
+}
+function groupTarget(items){
+ const [first,...additional]=items.map(i=>i.shape);
+ return {shape:{...first,additional},anchor:first.points[0]};
+}
+function renderTaskDraft(saving){
+ const entries=taskEntries(),groups=new Map();
+ for(const {number,item} of entries){
+  if(!groups.has(number))groups.set(number,[]);
+  groups.get(number).push(item);
+ }
+ const counts=Object.fromEntries([...groups].map(([n,list])=>[n,list.length]));
+ $('taskCount').textContent=sheetSummary(counts);
+ $('moreMarks').disabled=saving||entries.length>=maxTaskMarkups;
+ // Only build the sheet and markup buttons when the author opens Options.
+ if($('taskOptions').getAttribute('aria-expanded')!=='true')return;
+ const marks=$('taskMarks');
+ marks.replaceChildren(...sheetRows(groups,page.page,async(number,items)=>{
+  if(gesture||pathDraft||measurement)throw Error('Finish drawing first.');
+  if(!await openPage(number,false,groupTarget(items)))return;
+  if(compactLayout.matches)setPanel(reviewToggle,false);
+ },(item,index)=>{
+  const row=el('div',null,'task-mark');
+  const pick=action(null,()=>chooseTaskMark(item));
+  showMarkRow(pick,item.shape,index);
+  if(item===draft)pick.setAttribute('aria-current','true');
+  const remove=iconAction('trash','Remove '+partLabel(item.shape,index),()=>{
+   if(gesture||pathDraft||measurement)throw Error('Finish drawing first.');
+   selectObjects([item.id]);
+   return runCommand('delete');
+  });
+  remove.disabled=saving||entries.length===1||!!item.shape.locked;
+  pick.disabled=saving;
+  row.append(pick,remove);
+  return row;
+ }));
+ revealTaskSelection(marks);
+}
+function revealTaskSelection(marks){
+ for(const row of marks.querySelectorAll('[aria-pressed="true"],[aria-current]')){
+  const list=row.closest('.task-sheets,.task-parts');
+  list.scrollTop=Math.max(0,Math.min(row.offsetTop,row.offsetTop+row.offsetHeight-list.clientHeight));
+ }
+}
+function syncTaskBadges(){
+ const counts=new Map();
+ if(composingTask()){
+  for(const {number} of taskEntries())counts.set(number,(counts.get(number)??0)+1);
+ }else if(reviewPanel.dataset.view==='detail'&&selected?.shape?.additional?.length&&selected.revision_id===rev){
+  for(const i of taskSheets(selected))counts.set(i.page,taskShapes(i.shape).length);
+ }
+ for(const sheet of sheets){
+  if(!sheet.button||sheet.taskCount===counts.get(sheet.number))continue;
+  const n=sheet.taskCount=counts.get(sheet.number);
+  sheet.button.querySelector('.task-badge')?.remove();
+  if(n)sheet.button.querySelector('.sheet-preview').append(el('span',n,'task-badge'));
+  sheet.button.setAttribute('aria-label',sheet.caption+(n?' · '+taskCount(n):''));
+ }
 }
 function syncDraftPicker(){
- // Only this revision, in drawing order. Keep the original per-sheet drafts and history.
- draftEntries=sheets.flatMap(({number})=>draftsForSheet(number).items.map(item=>({number,item})));
+ // Each task appears once even while a different part is selected.
+ const entries=new Map();
+ for(const {number} of sheets){
+  const state=draftsForSheet(number);
+  for(const item of state.items){
+   const key=item.taskId??item.id,entry=entries.get(key);
+   if(!entry)entries.set(key,{number,item,counts:{[number]:1}});
+   else{
+    entry.counts[number]=(entry.counts[number]??0)+1;
+    if(item===draft)Object.assign(entry,{item,number});
+   }
+  }
+ }
+ draftEntries=[...entries.values()];
  const count=draftEntries.length,index=draftEntries.findIndex(entry=>entry.item===draft);
  const multiple=count>1&&index!==-1;
  $('draftPicker').hidden=$('draftContext').hidden=!multiple;
@@ -2029,7 +2390,7 @@ function renderDraftList(){
   const row=el('li'),button=action(null,()=>openDraft(entry),'draft-card');
   const header=el('span',null,'draft-card-header');
   header.append(el('span',index+1,'draft-index'),el('span',draftContext(entry)),icon('right'));
-  const text=item.instruction?.trim()||item.shape.label;
+  const text=draftForm(item,draftsForSheet(entry.number)).instruction?.trim()||item.shape.label;
   button.append(header,el('span',text||'No comment',text?'draft-comment':'meta'));
   if(item===draft)button.setAttribute('aria-current','true');
   row.append(button);
@@ -2047,13 +2408,12 @@ async function openDraft(entry){
  if(gesture||pathDraft||measurement)throw Error('Finish the active drawing tool first.');
  stopFollowing();
  const {number,item}=entry;
- if(number!==page.page&&!await openPage(number))return;
+ if(!await openPage(number,false,item))return;
  if(page?.page!==number||!activeDrafts.items.includes(item))return;
  selectDraft(item,true);
  layers?.pick(item);
  saveSheetDrafts(activeDrafts);
  renderOverlay();
- focusIssue({anchor:item.shape.points[0],shape:item.shape},true);
  if(!$('draftPicker').contains(document.activeElement)){
   ($('draftPicker').hidden?$('instruction'):$('allDrafts')).focus({preventScroll:true});
  }
@@ -2066,15 +2426,20 @@ for(const [id,step] of [['previousDraft',-1],['nextDraft',1]]){
  });
 }
 function selectDraft(item,reveal=false,ids=item?[item.id]:[],keepPanel=false){
+ const previousTask=draft?.taskId;
  draft=item??null;
+ if(!draft?.taskId||draft.taskId!==previousTask||$('taskDraft').hidden)showTaskOptions(false);
+ const local=draft&&activeDrafts?.items.includes(draft);
+ if(!local)ids=[];
  chosen=activeDrafts&&markupTool==='select'?selectedIds(activeDrafts.items,ids):ids;
  vertex=null;
- if(activeDrafts)activeDrafts.selected=draft?.id;
+ if(activeDrafts)activeDrafts.selected=local?draft.id:undefined;
  if(draft){
-  $('instruction').value=draft.instruction??'';
-  setAssigneeOptions(draft.assignee);
-  $('priority').value=draft.priority??'normal';
-  $('due').value=draft.due??'';
+  const form=draftForm();
+  $('instruction').value=form.instruction??'';
+  setAssigneeOptions(form.assignee);
+  $('priority').value=form.priority??'normal';
+  $('due').value=form.due??'';
   if(!keepPanel)setReviewView('draft',reveal);
  }else if(reviewPanel.dataset.view==='draft')setReviewView('list');
  syncDraftPicker();
@@ -2084,11 +2449,12 @@ function selectDraft(item,reveal=false,ids=item?[item.id]:[],keepPanel=false){
 }
 function updateDraftDetails(){
  if(!draft)return;
- for(const id of ['instruction','priority','due'])draft[id]=$(id).value;
+ for(const id of ['instruction','priority','due'])draftForm()[id]=$(id).value;
  saveSheetDrafts(activeDrafts);
 }
-async function openPage(n,smooth=false){
+async function openPage(n,smooth=false,markup=null){
  if(!page)return false;
+ cancelSheetScroll();
  const request=++pageLoad,id=rev,shown=manifest,nav=navigation,version=revisionLoad;
  const sheet=sheetByNumber.get(n);
  if(!sheet)return false;
@@ -2096,6 +2462,10 @@ async function openPage(n,smooth=false){
  if(!sheet.spec){
   await ensureSheet(sheet);
   if(request!==pageLoad||id!==rev||shown!==manifest||nav!==navigation||version!==revisionLoad)return false;
+ }
+ if(markup){
+  moveToMarkup(sheet,markup);
+  return true;
  }
  const turnsSideways=sheet.rotation%180!==currentSheet.rotation%180;
  if(sheet!==currentSheet)activateSheet(sheet);
@@ -2110,7 +2480,7 @@ function setCurrentSheet(sheet,current){
   else node.removeAttribute('id');
  }
  sheet.button.classList.toggle('selected',current);
- sheet.stage.hidden=singlePage&&!current;
+ sheet.stage.hidden=singlePage&&!current&&!markupMotion?.across;
  if(current)sheet.button.setAttribute('aria-current','page');
  else sheet.button.removeAttribute('aria-current');
 }
@@ -2123,6 +2493,7 @@ function activateSheet(sheet){
  sheetTurn.stop();
  if(sheet!==currentSheet)picker.clear();
  const previous=currentSheet;
+ const continuing=previous&&composingTask()?draft:null;
  if(lookahead===sheet)lookahead=null;
  cancelLookahead();
  readingDirection=previous&&previous.index>sheet.index?-1:1;
@@ -2135,14 +2506,22 @@ function activateSheet(sheet){
  chatReview?.sheetChanged?.(sheet.number);
  gesture=null;pathDraft=null;symbolTemplate=null;pendingCommand=null;measurement=null;lastPointer={x:.5,y:.5};
  activeDrafts=draftsForSheet(sheet.number);
- const restored=activeDrafts?.items.find(item=>item.id===activeDrafts.selected)??activeDrafts?.items.at(-1);
- selectDraft(restored,false,undefined,reviewPanel.dataset.view==='chat');
+ // Members without an eligible recipient can still save notes and edit assigned tasks.
+ if(!previous)$('markupMode').options[0].disabled=!assigneeChoices().length;
+ $('markupMode').value=$('markupMode').options[0].disabled?'separate':activeDrafts.pdf.mode;
+ if(!previous)syncDraftPicker();
+ const local=activeDrafts.items.find(item=>item.id===activeDrafts.selected)??activeDrafts.items.at(-1);
+ const task=continuing??(!previous&&!local?pdfTask():null);
+ const restored=task?activeDrafts.items.findLast(i=>i.taskId===task.taskId)??task:local;
+ selectDraft(restored,false,undefined,['chat','detail'].includes(reviewPanel.dataset.view));
+ if(reviewPanel.dataset.view==='detail'&&selected?.shape?.additional?.length)refreshTaskOverview();
  if(previous&&visibleSheets.has(previous))renderSheetOverlay(previous);
  renderSheetOverlay(sheet);
 }
 view.addEventListener('scroll',()=>{
  if(view.scrollTop!==observedScrollTop||view.scrollLeft!==observedScrollLeft)deferDetail();
  observedScrollLeft=view.scrollLeft;
+ for(const sheet of visibleSheets)if(sheet.draftBadges?.length){scheduleMarkupControls();break;}
  schedule();
 },{passive:true});
 new ResizeObserver(()=>{
@@ -2151,6 +2530,10 @@ new ResizeObserver(()=>{
   fitView=true;
  }else schedule();
 }).observe(view);
+// The bottom toolbar can wrap on a narrow desktop with both sidebars open.
+new ResizeObserver(([entry])=>{
+ reviewPanel.style.setProperty('--toolbar-height',entry.borderBoxSize[0].blockSize+'px');
+}).observe(document.querySelector('.viewer-bar'));
 view.addEventListener('wheel',e=>{
  if(!page||!e.cancelable)return;
  const unit=e.deltaMode===1?16:e.deltaMode===2?view.clientHeight:1;
@@ -2192,6 +2575,7 @@ $('revisions').onchange=safe(()=>openRevision($('revisions').value));
 for(const id of ['filter','priorityFilter','employeeFilter'])$(id).onchange=renderList;
 function rotateSheets(degrees,all=false){
  if(!page||gesture)return;
+ cancelSheetScroll();
  const visible=new Set(singlePage?[]:visibleSheets);
  visible.add(currentSheet);
  // An adjacent sheet can slide into view as the selected one gets shorter.
@@ -2243,6 +2627,7 @@ $('firstPage').onclick=safe(()=>openPage(sheets[0].number));
 $('lastPage').onclick=safe(()=>openPage(sheets.at(-1).number));
 function setPageLayout(single){
  if(!page||singlePage===single)return;
+ cancelSheetScroll();
  singlePage=single;
  sheetFrame.dataset.layout=single?'single':'continuous';
  for(const sheet of sheets)sheet.stage.hidden=single&&sheet!==currentSheet;
@@ -2303,9 +2688,10 @@ function svg(tag,attrs={}){const e=document.createElementNS('http://www.w3.org/2
 function correctionLabel(number){
  return Number.isSafeInteger(number)&&number>0?String(number).padStart(2,'0'):'';
 }
-function addCorrectionNumber(mark,shape,spec,number,scale,rotation){
- const label=correctionLabel(number);
- if(!label)return;
+function addCorrectionNumber(mark,shape,spec,number,scale,rotation,proposal=false){
+ const digits=correctionLabel(number);
+ if(!digits)return;
+ const label=proposal?'Draft '+digits:digits;
  const width=12+8*label.length;
  const badge=svg('g',{class:'correction-number',stroke:'none'});
  const text=svg('text',{x:0,y:4,fill:'white','text-anchor':'middle','font-size':12,'font-weight':700,'font-family':'Segoe UI, sans-serif'});
@@ -2318,7 +2704,8 @@ function addCorrectionNumber(mark,shape,spec,number,scale,rotation){
  badge.positionNumber=(scale,angle)=>{
   const [w,h]=dimensions(spec.width*scale,spec.height*scale,angle);
   const [x,y]=forward(anchor.x*scale,anchor.y*scale,spec.width*scale,spec.height*scale,angle);
-  const cx=Math.min(w-width/2-2,Math.max(width/2+2,x-width/2-7));
+  // A wider draft label must fit within the focus margin on either side of the anchor.
+  const cx=Math.min(w-width/2-2,Math.max(width/2+2,proposal?x:x-width/2-7));
   let cy=Math.min(h-13,Math.max(13,y<36?y+23:y-23));
   const note=mark.noteBounds;
   if(note&&cx+width/2>=note.left&&cx-width/2<=note.right&&cy+11>=note.top&&cy-11<=note.bottom){
@@ -2350,13 +2737,13 @@ function draftImageURL(item){
  }
  return url;
 }
-// Keep the action outside the SVG so it stays upright and out of drawing exports.
-let trashFrame,trashTarget;
+// Keep controls outside the SVG so they stay upright and out of drawing exports.
+let controlsFrame,trashTarget,trashPart;
 const markupTrash=iconAction('trash','Delete draft',()=>{
  const item=trashSelection();
  if(!item||item!==trashTarget)return;
  if(item===draft)return runCommand('delete');
- confirmMarkupDeletion(item);
+ if(currentTaskPart(item)===trashPart)deleteSelectedMark(item);
 },'markup-trash');
 function trashSelection(){
  if(!page||(gesture&&!gesture.pan)||pathDraft||measureMode||savingDrafts.size)return;
@@ -2364,29 +2751,69 @@ function trashSelection(){
  let issue;
  if(mode==='draft'){
   if(!draft||chosen.length!==1||chosen[0]!==draft.id||!drawable(draft)||draft.shape.locked)return;
-  if(!draft.editing)return draft;
+  if(!draft.editing||draft.taskId)return draft;
   issue=issues.find(i=>i.id===draft.editing.id&&i.version===draft.editing.version);
  }else if(mode==='detail')issue=selected;
- if(issue&&issue.revision_id===rev&&issue.page===page.page&&canDeleteMarkup(issue))return issue;
+ if(issue&&issue.revision_id===rev&&taskSheets(issue).some(i=>i.page===page.page)&&canDeleteMarkup(issue)){
+  if(!issue.shape.additional?.length||canRemoveTaskMark(issue,currentTaskPart(issue)))return issue;
+ }
 }
-function scheduleMarkupTrash(){
- if(!trashFrame)trashFrame=requestAnimationFrame(positionMarkupTrash);
+function scheduleMarkupControls(){
+ if(controlsFrame)return;
+ controlsFrame=requestAnimationFrame(()=>{
+  controlsFrame=0;
+  positionMarkupTrash();
+  for(const sheet of visibleSheets)positionDraftBadges(sheet);
+ });
+}
+function clearDraftBadges(sheet){
+ for(const badge of sheet.draftBadges??[])badge.remove();
+ sheet.draftBadges=[];
+}
+function positionDraftBadges(sheet){
+ if(!sheet.draftBadges?.length)return;
+ if(sheet.face.classList.contains('turning')){scheduleMarkupControls();return;}
+ const area=sheet.stage.getBoundingClientRect(),viewport=view.getBoundingClientRect(),gap=6;
+ const left=Math.max(area.left,viewport.left)+gap,right=Math.min(area.right,viewport.left+view.clientWidth)-gap;
+ const top=Math.max(area.top,viewport.top)+gap,bottom=Math.min(area.bottom,viewport.top+view.clientHeight)-gap;
+ const trash=markupTrash.parentElement===sheet.stage?markupTrash.getBoundingClientRect():null;
+ const occupied=trash?[trash]:[];
+ // Read the rendered bounds together, including text, cloud captions and flipped marks.
+ const entries=sheet.draftBadges.map(badge=>({badge,box:badge.mark.getBoundingClientRect(),
+  width:badge.offsetWidth,height:badge.offsetHeight}));
+ for(const {badge,box,width,height} of entries){
+  const visible=box.right>=left-gap&&box.left<=right+gap&&box.bottom>=top-gap&&box.top<=bottom+gap;
+  badge.style.visibility=visible?'':'hidden';
+  if(!visible)continue;
+  const clampX=x=>Math.max(left,Math.min(x,right-width));
+  const start=clampX(box.left+Math.min(0,(box.width-width)/2));
+  const above=box.top-height-gap,below=box.bottom+gap;
+  const fits=([x,y])=>y>=top&&y+height<=bottom&&!occupied.some(r=>
+   x<r.right+2&&x+width>r.left-2&&y<r.bottom+2&&y+height>r.top-2);
+  const choices=[[start,above],[clampX(box.right-width),above],[start,below]];
+  if(trash&&trash.top<=below+height&&trash.bottom>=below)choices.push([start,trash.bottom+gap]);
+  const [x,y]=choices.find(fits)??[start,Math.max(top,Math.min(above,bottom-height))];
+  occupied.push({left:x,right:x+width,top:y,bottom:y+height});
+  badge.style.transform='translate('+(x-area.left)+'px,'+(y-area.top)+'px)';
+ }
 }
 function positionMarkupTrash(){
- trashFrame=0;
  const item=trashSelection();
  const editing=reviewPanel.dataset.view==='draft';
- const mark=item&&overlay.querySelector(editing?'[data-draft="'+CSS.escape(draft.id)+'"]':'[data-issue="'+CSS.escape(item.id)+'"]');
+ const index=item&&!editing?currentTaskPart(item):null;
+ const mark=item&&overlay.querySelector(editing?'[data-draft="'+CSS.escape(draft.id)+'"]':
+  '[data-issue="'+CSS.escape(item.id)+'"]'+(index===null?'':'[data-part="'+index+'"]'));
  if(!mark){trashTarget=null;markupTrash.remove();return;}
- if(currentSheet.face.classList.contains('turning')){scheduleMarkupTrash();return;}
+ if(currentSheet.face.classList.contains('turning')){scheduleMarkupControls();return;}
  const outline=mark.dataset.kind==='cloud'&&mark.querySelector('.cloud-outline');
  const box=(outline||mark).getBoundingClientRect(),sheet=stage.getBoundingClientRect();
  const caption=outline&&mark.querySelector('.cloud-comment')?.getBoundingClientRect();
  if(!sheet.width||!sheet.height){markupTrash.remove();return;}
- const label=item===draft?'Delete draft':'Delete saved markup';
+ const label=item===draft?(item.taskId?'Remove from task':'Delete draft'):index!==null?'Delete this markup':'Delete saved markup';
  markupTrash.title=label;
  markupTrash.setAttribute('aria-label',label);
  trashTarget=item;
+ trashPart=index;
  if(markupTrash.parentElement!==stage)stage.append(markupTrash);
  const size=markupTrash.offsetWidth,gap=5;
  const x=box.right-sheet.left+gap,y=box.top-sheet.top-size-gap;
@@ -2407,7 +2834,9 @@ function renderSheetOverlay(sheet){
  if(!spec)return;
  layer.setAttribute('viewBox',`0 0 ${spec.width} ${spec.height}`);
  layer.replaceChildren();
- const marks=[],items=draftsForSheet(sheet.number)?.items??[];
+ clearDraftBadges(sheet);
+ const state=draftsForSheet(sheet.number),marks=[],items=state?.items??[];
+ const editingTasks=new Set(draftEntries.filter(({item})=>item.taskId&&item.editing).map(({item})=>item.editing.id));
  const editingClouds=new Set(items.filter(item=>item.editing&&item.shape.kind==='cloud'&&layerStyle(item)?.visible!==false)
   .map(item=>item.editing.id));
  const append=(mark,item,style)=>{
@@ -2419,28 +2848,46 @@ function renderSheetOverlay(sheet){
   marks.push({mark,rank:style?.rank??0});
  };
  for(const i of issues){
-  if(i.page!==sheet.number||i.revision_id!==rev)continue;
+  if(i.revision_id!==rev||editingTasks.has(i.id)||i.page!==sheet.number&&!i.shape.additional?.length)continue;
   const style=layerStyle(i);
   if(style&&!style.visible)continue;
-  const comment=i.shape.kind==='cloud'&&editingClouds.has(i.id)?'':i.instruction;
-  const mark=shapeElement(i.shape,style?.color||(i.id===selected?.id?'#2563eb':i.status==='approved'?'#15803d':'#dc2626'),comment,spec,
-   publishedImage(i),style?.color,false,i.correction_number);
-  mark.dataset.issue=i.id;
-  mark.onclick=e=>{
-   if(markupTool!=='select'||measureMode)return;
-   e.stopPropagation();
-   if(layers&&(e.ctrlKey||e.metaKey||e.shiftKey)){layers.pick(i,true);renderOverlay();return;}
-   safe(()=>openIssue(i))();
-  };
-  reactions.badge(mark,i,spec,zoom,sheet.rotation,svg);
-  append(mark,i,style);
+  const color=style?.color||(i.id===selected?.id?'#2563eb':i.status==='approved'?'#15803d':'#dc2626');
+  let sheetIndex=0;
+  for(const [index,shape] of taskShapes(i.shape).entries()){
+   if((shape.page??i.page)!==sheet.number)continue;
+   const partIndex=sheetIndex++;
+   const comment=shape.kind==='cloud'&&editingClouds.has(i.id)?'':markComment(shape,i.instruction,index);
+   const mark=shapeElement(shape,color,comment,spec,publishedImage(i),style?.color,false,i.correction_number);
+   mark.dataset.issue=i.id;
+   if(i.shape.additional)mark.dataset.part=index;
+   mark.onclick=e=>{
+    if(markupTool==='erase'&&!measureMode){
+     e.stopPropagation();
+     if(!canDeleteMarkup(i))return notify('You cannot delete this markup.');
+     if(i.shape.additional?.length)return confirmMarkupDeletion(i,index);
+     return confirmMarkupDeletion(i);
+    }
+    if(markupTool!=='select'||measureMode)return;
+    e.stopPropagation();
+    if(layers&&(e.ctrlKey||e.metaKey||e.shiftKey)){layers.pick(i,true);renderOverlay();return;}
+    safe(()=>openIssue(i,true,'mark',sheet.number,shape,partIndex))();
+   };
+   if(!index)reactions.badge(mark,i,spec,zoom,sheet.rotation,svg);
+   append(mark,i,style);
+  }
  }
  for(const item of items){
   const style=layerStyle(item);
   if(style&&!style.visible)continue;
-  const mark=shapeElement(item.shape,style?.color||(sheet===currentSheet&&chosen.includes(item.id)?'#2563eb':'#1e40af'),item.instruction,spec,draftImageURL(item),style?.color);
+  const color=style?.color||(sheet===currentSheet&&chosen.includes(item.id)?'#2563eb':'#1e40af');
+  const mark=shapeElement(item.shape,color,draftComment(item,state),spec,draftImageURL(item),style?.color);
   mark.classList.add('draft-shape');
   mark.dataset.draft=item.id;
+  const badge=el('span',draftStatus(item),'draft-status');
+  badge.prepend(icon('pen'));
+  badge.mark=mark;
+  sheet.draftBadges.push(badge);
+  sheet.stage.append(badge);
   if(['select','erase'].includes(markupTool)){
    const edge=mark.querySelector(':scope > :is(path,rect,ellipse,polyline,line)');
    if(edge){
@@ -2474,7 +2921,7 @@ function renderSheetOverlay(sheet){
   if(active)mark.classList.add('current');
   // A cloud's fixed-size comment would obscure adjacent drawings at fit zoom.
   if(!active)mark.querySelector('.cloud-comment')?.remove();
-  addCorrectionNumber(mark,shape,spec,number,zoom,sheet.rotation);
+  addCorrectionNumber(mark,shape,spec,number,zoom,sheet.rotation,true);
   mark.onclick=event=>{
    if(markupTool!=='select'||measureMode)return;
    event.stopPropagation();
@@ -2488,14 +2935,17 @@ function renderSheetOverlay(sheet){
    layer.append(selectionLayer(activeDrafts.items.filter(i=>drawable(i)&&chosen.includes(i.id)),spec,zoom,vertex));
   }
   renderDraftGesture();renderMeasurement();
-  scheduleMarkupTrash();
  }
+ if(sheet===currentSheet||sheet.draftBadges.length)scheduleMarkupControls();
 }
 function renderOverlay(){
  for(const sheet of visibleSheets)renderSheetOverlay(sheet);
  if(currentSheet&&!visibleSheets.has(currentSheet))renderSheetOverlay(currentSheet);
 }
 function syncObjectPanel(){
+ const local=!!draft&&activeDrafts?.items.includes(draft);
+ $('objectControls').hidden=!local;
+ if(!local)$('linkAddress').disabled=true;
  const recalculate=$('recalculateDimension');
  recalculate.hidden=draft?.shape.kind!=='dimension'||chosen.length!==1;
  recalculate.disabled=!draft||!drawable(draft)||!!draft.shape.locked||savingDrafts.has(draft.id);
@@ -2504,11 +2954,46 @@ function syncObjectPanel(){
   changeEmoji.textContent=draft.shape.label+'  Change emoji';
   changeEmoji.disabled=savingDrafts.has(draft.id)||!drawable(draft)||!!draft.shape.locked;
  }
- if(draft&&manifest)showProperties(draft,chosen.length,markupTool==='select',manifest,savingDrafts.has(draft.id)||!drawable(draft),openPage);
+ if(local&&manifest)showProperties(draft,chosen.length,markupTool==='select',manifest,savingDrafts.has(draft.id)||!drawable(draft),openPage);
+ const field=$('labelField');
+ const showNote=draft?.taskId&&local&&chosen.length===1;
+ $('markNoteField').hidden=!showNote;
+ if(showNote){
+  const items=activeDrafts.items.filter(i=>i.taskId===draft.taskId);
+  options($('markPicker'),items.map((item,index)=>[item.id,partLabel(item.shape,index)]),draft.id);
+  $('markPicker').disabled=items.length===1||savingDrafts.has(draft.id);
+  const input=$('markNote');
+  input.disabled=$('drawingLabel').disabled;
+  if(input.value!==markNote(draft.shape))input.value=markNote(draft.shape);
+ }
+ if(draft?.taskId){
+  if(field.parentElement!==$('taskDraft'))$('taskMarks').after(field);
+  field.hidden=!showNote||!textKinds.has(draft.shape.kind);
+  // Text and destination tools need their own input even with Options closed.
+  const text=taskTextTools.has(draft.shape.kind);
+  field.classList.toggle('drawing-text',text);
+  field.firstChild.textContent='Drawing text';
+  $('drawingLabel').placeholder='Text on the drawing';
+  $('multiNotice').textContent='Edits apply to the selection. Assigning sends the whole task.';
+ }else if(field.parentElement===$('taskDraft')){
+  $('urlField').before(field);
+  field.classList.remove('drawing-text');
+  field.firstChild.textContent='Drawing text';
+  $('drawingLabel').placeholder='Use instruction';
+  $('multiNotice').textContent='Edits apply to the selection. Save or assign one draft at a time using the picker.';
+ }
  if(!changeEmoji.hidden&&chosen.length===1)$('objectCount').textContent='Emoji';
 }
 function selectObjects(ids,reveal=false){
- const first=activeDrafts.items.find(i=>i.id===ids[0]);
+ if(!ids.length&&draft?.taskId){
+  const part=activeDrafts.items.findLast(i=>i.taskId===draft.taskId);
+  if(part)ids=[part.id];
+ }
+ const first=activeDrafts.items.find(i=>i.id===ids[0])??(draft?.taskId?taskItems()[0]:undefined);
+ if(ids.length>1){
+  const members=new Set(activeDrafts.items.filter(i=>i.taskId===first?.taskId).map(i=>i.id));
+  ids=ids.filter(id=>members.has(id));
+ }
  selectDraft(first,reveal,ids);
  if(layers){
   layers.pick(first);
@@ -2521,6 +3006,7 @@ function selectObjects(ids,reveal=false){
 function syncPathHint(){
  const use=$('useMeasurement');
  use.hidden=true;
+ $('taskDetails').hidden=true;
  if(measurement?.settings){
   const {start,end,settings,reference}=measurement;
   const singleAxis=settings.scaleY===undefined||start.x===end.x||start.y===end.y;
@@ -2540,6 +3026,13 @@ function syncPathHint(){
   const prompt={measure:'Measure',dimension:'Dimension',area:'Draw viewport',calibrate:'Pick a known length',calibrateY:'Pick a known Y length'};
   $('drawingTip').textContent=prompt[measureMode]+' · '+(measurement?'Choose the other endpoint':'Click two points or drag')+
    (measureMode==='area'?'':' · Shift locks angle'+(ticks.length?' · Alt skips ticks':''));
+  $('drawingHint').hidden=false;
+  $('finishPath').hidden=true;
+  return;
+ }
+ if(composingTask()&&canCreateMarkup()&&!pendingCommand&&!multi.has(markupTool)){
+  $('drawingTip').textContent=$('taskCount').textContent;
+  $('taskDetails').hidden=false;
   $('drawingHint').hidden=false;
   $('finishPath').hidden=true;
   return;
@@ -2592,6 +3085,7 @@ function finishPath(){
  commitDrawing(shape,target);
 }
 $('objectActions').addEventListener('choose-command',event=>{
+ if(composingTask())showTaskOptions(true);
  setMarkupTool('select');
  pendingCommand=event.detail;
  const cmd=$('objectActions').querySelector('[data-command="'+pendingCommand+'"]');
@@ -2602,12 +3096,29 @@ $('finishPath').onclick=()=>{
  if(!pendingCommand)return finishPath();
  runCommand(pendingCommand,pendingCommand==='offset'?$('offsetPoints').valueAsNumber:undefined);
 };
-$('stopPath').onclick=()=>setMarkupTool('pan');
+$('stopPath').onclick=()=>{
+ if(composingTask()&&!measureMode&&!pendingCommand&&!multi.has(markupTool))setReviewView('list');
+ setMarkupTool('pan');
+};
 $('editObjects').onclick=()=>setMarkupTool(markupTool==='select'?'pan':'select');
-for(const [id,key] of [['drawingLabel','label'],['linkAddress','url'],['linkSheet','sheet']]){
+for(const [id,key] of [['markNote','note'],['drawingLabel','label'],['linkAddress','url'],['linkSheet','sheet']]){
  $(id).oninput=()=>{
   if(!draft||!drawable(draft)||draft.shape.locked||savingDrafts.has(draft.id))return;
+  if(key==='note'&&($('markNoteField').hidden||$('markPicker').value!==draft.id))return;
   draft.shape[key]=key==='sheet'?Number($(id).value):$(id).value;
+  if(key==='note'){
+   if(!usesDrawingLabel(draft.shape))delete draft.shape.label;
+   if(!draft.shape.note)delete draft.shape.note;
+  }
+  if(draft.taskId&&(key==='label'||key==='note')){
+   const pick=$('taskMarks').querySelector('[aria-current]');
+   if(pick)showMarkRow(pick,draft.shape,$('markPicker').selectedIndex);
+  }
+  if(key==='note'){
+   saveSheetDrafts(activeDrafts);
+   if(draft.shape.kind==='cloud')renderSheetOverlay(currentSheet);
+   return;
+  }
   const link=navigationControl(draft.shape,openPage);
   $('draftLink').replaceChildren(...(link?[link]:[]));
   saveSheetDrafts(activeDrafts);renderSheetOverlay(currentSheet);
@@ -2617,7 +3128,8 @@ $('moreTools').parentElement.addEventListener('toggle',event=>{
  if(!event.target.open||!page)return;
  const list=$('bookmarkList');
  list.replaceChildren(el('h4','Bookmarks'));
- const bookmarks=issues.filter(i=>i.revision_id===rev&&i.shape.kind==='bookmark');
+ const bookmarks=issues.filter(i=>i.revision_id===rev).flatMap(i=>taskShapes(i.shape)
+  .filter(shape=>shape.kind==='bookmark').map(shape=>({...i,page:shape.page??i.page,shape})));
  for(const sheet of sheets){
   for(const item of draftsForSheet(sheet.number)?.items??[]){
    if(item.shape.kind==='bookmark')bookmarks.push({...item,page:sheet.number,local:true});
@@ -2626,9 +3138,13 @@ $('moreTools').parentElement.addEventListener('toggle',event=>{
  list.hidden=!bookmarks.length;
  for(const entry of bookmarks.sort((a,b)=>a.page-b.page)){
   list.append(action('Sheet '+entry.page+' · '+(entry.shape.label||entry.instruction||'Bookmark').slice(0,50),async()=>{
-   if(!entry.local)return openIssue(entry);
-   if(!await openPage(entry.page))return;
-   selectObjects([entry.id]);
+   if(!entry.local){
+    await openIssue(entry);
+    if(selected?.id!==entry.id)return;
+   }else{
+    if(!await openPage(entry.page))return;
+    selectObjects([entry.id]);
+   }
    centerOn(entry.shape.points[0].x,entry.shape.points[0].y);
   }));
  }
@@ -2694,7 +3210,7 @@ function previewSelection(g,e){
     dragItems(g.original,delta,page);
   for(const item of g.preview){
    const original=g.original.find(i=>i.id===item.id);
-   layer.append(shapeElement(item.shape,'#0284c7',item.instruction,page,draftImageURL(original)));
+   layer.append(shapeElement(item.shape,'#0284c7',draftComment(original),page,draftImageURL(original)));
   }
  }catch(error){notify(error.message);}
 }
@@ -2718,7 +3234,8 @@ function finishSelection(g){
   }catch(error){notify(error.message);}
  }else if(!g.moved&&g.edit==='move'){
   selectObjects(chosen,true);
-  if(chosen.length===1&&!draft.editing&&!draft.shape.label&&commentTools.has(draft.shape.kind)){
+  if(chosen.length===1&&draft.taskId&&!compactLayout.matches)$('markNote').focus();
+  if(chosen.length===1&&!draft.taskId&&!draft.editing&&!draft.shape.label&&commentTools.has(draft.shape.kind)){
    $('instruction').focus({preventScroll:true});
   }
  }
@@ -2729,7 +3246,19 @@ function commitDrawing(shape,target){
  if(shape.kind==='image'&&(shape.points[0].x===shape.points[1].x||shape.points[0].y===shape.points[1].y)){
   notify('Drag to select the image area');
  }else if(shape.points.length>=limits(shape.kind)[0]){
-  const item=target?{...target}:{id:crypto.randomUUID(),layer_id:layers?.current};
+  const item=target?{...target}:{id:crypto.randomUUID(),layer_id:layers?.current,fromSheet:true};
+  const task=!target&&pdfTask();
+  if(task){
+   const parts=taskItems(task);
+   if(parts.length>=maxTaskMarkups){notify('A task can contain up to '+maxTaskMarkups+' markups');renderSheetOverlay(currentSheet);return;}
+   if(shape.kind==='image'&&(task.editing||parts.some(i=>i.shape.kind==='image'))){
+    notify('A new task supports one image.');setMarkupTool('pan');renderSheetOverlay(currentSheet);return;
+   }
+   Object.assign(item,{taskId:task.taskId,layer_id:task.layer_id,editing:task.editing});
+  }else if(!target&&$('markupMode').value==='task'){
+   item.taskId=crypto.randomUUID();
+   activeDrafts.tasks[item.taskId]={fromSheet:true,sourcePage:page.page,first:item.id};
+  }
   if(!drawable(item)){notify('Choose a visible, unlocked markup layer in Layers');return;}
   if(shape.kind==='region')shape.sheet=target?.shape.sheet??page.page;
   if(target)for(const key of ['label','url','image'])if(target.shape[key]!=null)shape[key]=target.shape[key];
@@ -2742,10 +3271,13 @@ function commitDrawing(shape,target){
   if(!target){
    activeDrafts.items.push(item);
    recordDraftChange({kind:'add',id:item.id});
-   selectDraft(item,true);layers?.pick(item);saveSheetDrafts(activeDrafts);
+   selectDraft(item,!item.taskId||!compactLayout.matches);layers?.pick(item);saveSheetDrafts(activeDrafts);
   }else applyObjects({items:activeDrafts.items.map(i=>i===target?item:i),ids:[item.id]},true);
   if(shape.kind==='image')setMarkupTool('select');
-  if(isEmojiPin(shape)||(!target&&commentTools.has(shape.kind))){
+  if(item.taskId){
+   if(isEmojiPin(shape))setMarkupTool('pan');
+   if(!compactLayout.matches&&taskTextTools.has(shape.kind))$('drawingLabel').focus();
+  }else if(isEmojiPin(shape)||(!target&&commentTools.has(shape.kind))){
    setMarkupTool('pan');
    $('instruction').focus({preventScroll:true});
   }
@@ -2789,8 +3321,8 @@ view.addEventListener('pointerdown',e=>{
   if(!gesture)return;
  }else{
   const p=point(e);
-  const target=draft?.editing&&draft.shape.kind===kind?draft:null;
-  if(!drawable(target??{layer_id:layers?.current})){notify('Choose a visible, unlocked markup layer in Layers');return;}
+  const target=!draft?.taskId&&draft?.editing&&draft.shape.kind===kind?draft:null;
+  if(!drawable(composingTask()?draft:target??{layer_id:layers?.current})){notify('Choose a visible, unlocked markup layer in Layers');return;}
   if(target?.shape.locked){notify('Unlock the draft before editing');return;}
   if(kind==='image'&&!pendingMarkupImage&&!target)return;
   if(kind==='dimension'){
@@ -2892,6 +3424,12 @@ function snapshot(items,next,ids){
 function applyObjects({items,ids},reveal=false){
  const old=activeDrafts.items;
  if(items!==old){
+  if(draft?.taskId){
+   const parts=taskEntries().filter(entry=>entry.state!==activeDrafts).map(entry=>entry.item)
+    .concat(items.filter(i=>i.taskId===draft.taskId));
+   if(parts.length>maxTaskMarkups)throw Error('A task can contain up to '+maxTaskMarkups+' markups');
+   if(parts.filter(i=>i.shape.kind==='image').length>1)throw Error('A task supports one image.');
+  }
   recordDraftChange(snapshot(old,items,chosen));
   for(const item of old)if(!items.includes(item))releaseDraftImage(item);
   activeDrafts.items=items;
@@ -2903,7 +3441,16 @@ function restoreObjects(change,to){
  for(const entry of change.state){
   const i=lookup.get(entry.id);
   if(entry.added)lookup.delete(entry.id);
-  else lookup.set(entry.id,entry.item??{...i,shape:entry.shape,group:entry.group});
+  else if(entry.item)lookup.set(entry.id,entry.item);
+  else{
+   // Geometry undo must keep notes typed after moving or resizing the mark.
+   const shape={...entry.shape};
+   if(i.taskId){
+    if(i.shape.note)shape.note=i.shape.note;
+    else delete shape.note;
+   }
+   lookup.set(entry.id,{...i,shape,group:entry.group});
+  }
   if(i)releaseDraftImage(i);
  }
  const next=change.order.map(id=>lookup.get(id)).filter(Boolean);
@@ -2926,6 +3473,7 @@ async function runCommand(command,value){
    notify('Drag to place a copy of your symbol');return;
   }
   const state=activeDrafts,items=state.items,ids=chosen;
+  if(draft?.taskId&&command==='group')throw Error('These markups already belong to one task.');
   if(items.some(i=>ids.includes(i.id)&&!drawable(i)))throw Error('Choose a visible, unlocked layer');
   if(command==='convert'&&value==='dimension'&&!sheetScale()){
    openScale(()=>runCommand(command,value));return;
@@ -2933,7 +3481,7 @@ async function runCommand(command,value){
   const result=await manipulate(items,ids,command,page,{value,index:vertex,scale:dimensionScale});
   if(state!==activeDrafts||state.items!==items||chosen!==ids||savingDrafts.size)return;
   pendingCommand=null;
-  if(command==='similar')result.ids=result.ids.filter(id=>drawable(items.find(i=>i.id===id)));
+  if(command==='similar')result.ids=result.ids.filter(id=>items.some(i=>i.id===id&&i.taskId===draft?.taskId&&drawable(i)));
   applyObjects(result);
   if(command!=='delete')lastCommand={command,value};
   notify('');
@@ -2972,7 +3520,8 @@ function changeDraftHistory(undoing){
   [item]=items.splice(index,1);
   (undoing?redo:undo).push({...change,item,index});
  }
- selectDraft(insert?item:draft===item?items.at(-1):draft,!undoing&&insert);
+ const sibling=item.taskId&&(items.findLast(i=>i.taskId===item.taskId)??taskItems(item)[0]);
+ selectDraft(insert?item:draft===item?sibling||items.at(-1):draft,!undoing&&insert);
  saveSheetDrafts(activeDrafts);
  layers?.render();
  renderOverlay();
@@ -2993,12 +3542,27 @@ function releaseDraftImage(item){
  draftImageURLs.delete(item);
 }
 function removeDraft(state,item){
- releaseDraftImage(item);
- state.items=state.items.filter(entry=>entry!==item);
+ if(item.taskId){
+  delete state.tasks[item.taskId];
+  for(const sheet of state.pdf.sheets.values())removeSheetParts(sheet,item);
+ }else removeSheetParts(state,item);
+}
+function removeSheetParts(state,item){
+ const removed=new Set(item.taskId?state.items.filter(i=>i.taskId===item.taskId):[item]);
+ for(const part of removed)releaseDraftImage(part);
+ state.items=state.items.filter(entry=>!removed.has(entry));
+ const ids=new Set([...removed].map(part=>part.id));
+ if(item.taskId){
+  // Deleted or undone members can also be in the history without being on the sheet.
+  for(const change of [...state.undo,...state.redo]){
+   for(const entry of change.state??[change])if(entry.item?.taskId===item.taskId)ids.add(entry.id);
+  }
+ }
+ if(!ids.size)return;
  // A join/union may also have consumed other drafts. Walk dependencies backwards
  // so undo cannot restore a consumed object or drop an unrelated survivor.
  for(const key of ['undo','redo']){
-  const unavailable=new Set([item.id]);
+  const unavailable=new Set(ids);
   const kept=[];
   for(const change of state[key].toReversed()){
    if(unavailable.has(change.id))continue;
@@ -3014,7 +3578,7 @@ function removeDraft(state,item){
   }
   state[key]=kept.reverse();
  }
- if(state.selected===item.id)state.selected=state.items.at(-1)?.id;
+ if(ids.has(state.selected))state.selected=state.items.at(-1)?.id;
  saveSheetDrafts(state);
 }
 function draftContent({shape,instruction,priority='normal',due,image},standalone){
@@ -3033,22 +3597,31 @@ $('assignForm').onsubmit=safe(async event=>{
  if(!draft||!drawable(draft)||savingDrafts.has(draft.id))return;
  updateDraftDetails();
  const item=draft, state=activeDrafts;
- const {editing}=item;
- checkedShape(item.shape,manifest.pages.length);
+ const {editing}=item,entries=taskEntries(),parts=entries.map(entry=>entry.item);
+ if(parts.some(i=>!drawable(i)||i.layer_id!==item.layer_id))throw Error('Choose one visible, unlocked layer for this task.');
+ if(item.taskId&&(gesture||pathDraft||measurement))throw Error('Finish drawing first.');
+ const form=draftForm();
+ if(item.taskId&&!form.assignee)throw Error('Select a person for this task.');
+ // The existing attachment endpoint authorizes the image on the primary shape.
+ const first=entries.find(e=>e.item.shape.kind==='image')??entries.find(e=>e.item.id===form.first)??entries[0];
+ const onSheet=entry=>({...entry.item.shape,page:entry.number});
+ const content=item.taskId?{...first.item,...form,shape:{...onSheet(first),additional:entries.filter(e=>e!==first).map(onSheet)}}:item;
+ checkedTaskShape(content.shape,manifest.pages.length);
+ if(item.taskId&&form.instruction?.trim()==='')throw Error('Add task instructions first.');
  const standalone=standaloneDraft();
- savingDrafts.add(item.id);
+ for(const part of parts)savingDrafts.add(part.id);
  syncObjectPanel();
  syncAssignSubmit();
  syncViewerControls();
  try{
   const result=editing
    ?await api(standalone?'/markups/'+editing.id:'/issues/'+editing.id+'/markup',{method:'PATCH',body:{
-    ...draftContent(item,standalone),version:editing.version}})
-   :await publishDraft(item,rev,page.page);
+    ...draftContent(content,standalone),version:editing.version}})
+   :await publishDraft(content,rev,first.number);
   removeDraft(state,item);
-  if(state===activeDrafts&&draft===item){
-   selectDraft(state.items.at(-1));
-   if(!draft){
+  if(state.pdf===activeDrafts?.pdf&&parts.includes(draft)){
+   selectDraft(activeDrafts.items.at(-1));
+   if(!draft||item.taskId){
     setMarkupTool('pan');
     selected=result;
     renderDetail();
@@ -3061,7 +3634,7 @@ $('assignForm').onsubmit=safe(async event=>{
   refreshInbox().catch(()=>{});
   refreshWork().catch(()=>{});
  }finally{
-  savingDrafts.delete(item.id);
+  for(const part of parts)savingDrafts.delete(part.id);
   syncObjectPanel();
   syncAssignSubmit();
   syncViewerControls();
@@ -3069,14 +3642,31 @@ $('assignForm').onsubmit=safe(async event=>{
 });
 async function editMarkup(i){
  if(!canEditMarkup(i))return;
- if(rev!==i.revision_id||page?.page!==i.page)await openIssue(i,false);
- if(rev!==i.revision_id||page?.page!==i.page||!activeDrafts)return;
+ const picked=$('detail').querySelector('.task-mark [aria-current]');
+ const markIndex=selected?.id===i.id&&picked?Number(picked.dataset.index):0;
+ if(rev!==i.revision_id||!taskSheets(i).some(sheet=>sheet.page===page?.page))await openIssue(i,false);
+ if(rev!==i.revision_id||!activeDrafts)return;
  let item=activeDrafts.items.find(entry=>entry.editing?.id===i.id);
  if(!item){
-  item={id:crypto.randomUUID(),layer_id:i.layer_id,editing:{id:i.id,version:i.version,standalone:i.status==='markup'},shape:structuredClone(i.shape),
-   instruction:i.instruction,assignee:i.assignee,priority:i.priority,due:i.due};
-  activeDrafts.items.push(item);
-  recordDraftChange({kind:'add',id:item.id});
+  const existing=draftEntries.find(entry=>entry.item.editing?.id===i.id);
+  if(existing)return openDraft(existing);
+  const form={instruction:i.instruction,assignee:i.assignee,priority:i.priority,due:i.due};
+  const editing={id:i.id,version:i.version,standalone:i.status==='markup'};
+  const taskId=i.shape.additional?crypto.randomUUID():null;
+  if(taskId)activeDrafts.tasks[taskId]=form;
+  for(const sheet of taskSheets(structuredClone(i))){
+   const state=draftsForSheet(sheet.page);
+   const parts=taskShapes(sheet.shape).map(({page,...shape})=>({
+    id:crypto.randomUUID(),layer_id:i.layer_id,editing,shape,...(taskId?{taskId}:form)
+   }));
+   if(state===activeDrafts)item=parts[markIndex]??parts[0];
+   if(taskId&&sheet.page===i.page)form.first=parts[0].id;
+   // Opening a task edit is one operation. Undo on one sheet must never
+   // implicitly drop that sheet from a later save.
+   if(!taskId)recordDraftChange({kind:'add',id:item.id},state);
+   state.items.push(...parts);
+   saveSheetDrafts(state);
+  }
  }
  selectDraft(item,true);
  setMarkupTool('select');
@@ -3085,6 +3675,7 @@ async function editMarkup(i){
 }
 $('cancelDraft').onclick=()=>{
  if(!draft||!drawable(draft)||savingDrafts.has(draft.id))return;
+ if(draft.taskId&&taskItems().length>1&&!confirm('Discard this task draft and all its markups?'))return;
  removeDraft(activeDrafts,draft);
  selectDraft(activeDrafts.items.at(-1));
  setMarkupTool('pan');
@@ -3130,49 +3721,70 @@ function renderList(){
   personalMarkups?'No markups created by you or assigned to you in this PDF.':'No markups in this PDF yet.';
  $('issueCount').textContent=visible.length;
  $('toggleFilters').dataset.active=filter!=='all'||priority!=='all'||employee!=='all';
- visible.sort((a,b)=>(a.correction_number??Infinity)-(b.correction_number??Infinity));
+ visible.sort((a,b)=>Number(a.status==='approved')-Number(b.status==='approved')||
+  (a.correction_number??Infinity)-(b.correction_number??Infinity));
  $('issueList').replaceChildren(...visible.map(i=>{
-  const button=action(null,()=>openIssue(i),'issue');
+  const button=action(null,()=>openIssue(i,true,'sidebar'),'issue');
+  button.dataset.status=i.status;
   const info=el('span',null,'issue-info');
-  info.append(correctionStatus(i),iconValue('pages','Sheet','Sheet '+i.page));
+  info.append(correctionStatus(i),iconValue('pages','Sheets',taskSummary(i)));
   const owner=el('span',null,'issue-info');
   if(i.status==='markup')owner.append(iconValue('user','Author',i.author===me.id?'You':name(i.author)));
   else owner.append(iconValue('user','Assignee',i.assignee===me.id?'You':name(i.assignee)),iconValue('flag','Priority',i.priority));
   button.append(info,el('span',markupTitle(i),'issue-title'),owner);
   button.classList.toggle('selected',i.id===selected?.id);
+  let card=button;
+  if(canDeleteMarkup(i)){
+   card=el('div',null,'issue-with-delete');
+   const label=i.shape.additional?'Delete task':'Delete markup';
+   card.append(button,iconAction('trash',label,()=>confirmMarkupDeletion(i),'issue-delete danger'));
+  }
   if(i.revit){
    const row=el('div',null,'linked-issue');
-   row.append(button,revitActions(i,true));
+   row.append(card,revitActions(i,true));
    return row;
   }
-  return button;
+  return card;
  }));
 }
-async function openIssue(i,followRevit=true){
+async function openIssue(i,followRevit=true,source,number=i.page,part=null,partIndex=null){
  const request=++issueLoad;
  let detail;
  if(doc?.id!==i.document_id){
   $('documents').value=i.document_id;
-  if(!await openDocument(i.document_id,i.revision_id,i.page))return;
+  if(!await openDocument(i.document_id,i.revision_id,number))return;
   detail=issues.find(x=>x.id===i.id);
  }else if(rev!==i.revision_id){
   $('revisions').value=i.revision_id;
-  if(!await openRevision(i.revision_id,i.page))return;
+  if(!await openRevision(i.revision_id,number))return;
  }
  if(request!==issueLoad||!page)return;
- if(page.page!==i.page&&!await openPage(i.page))return;
+ // The authorized list already has the shape. Start moving while details load.
+ const fromList=source==='sidebar'||!!part;
+ const target=part?{shape:part,anchor:part.points[0]}:taskSheets(i).find(sheet=>sheet.page===number);
+ if((fromList||page.page!==number)&&!await openPage(number,false,fromList?target:null))return;
  if(request!==issueLoad)return;
  const nav=navigation,rid=rev;
  detail=detail??(i.status==='markup'?issues.find(item=>item.id===i.id):await api('/issues/'+i.id));
- if(!detail||request!==issueLoad||nav!==navigation||rid!==rev||page?.page!==i.page)return;
- showIssue(detail,followRevit);
+ if(!detail||request!==issueLoad||nav!==navigation||rid!==rev||page?.page!==number)return;
+ showIssue(detail,followRevit,!fromList);
+ if(partIndex!=null&&selected?.id===i.id&&detail.version===i.version){
+  const marks=$('detail').querySelector('.task-marks');
+  const row=marks?.querySelector('[data-index="'+partIndex+'"]');
+  if(row){
+   row.setAttribute('aria-current','true');
+   revealTaskSelection(marks);
+   scheduleMarkupControls();
+  }
+ }
 }
-function showIssue(issue,followRevit=true){
+function showIssue(issue,followRevit=true,focus=true){
  if(deletedMarkups.has(issue.id))return;
  layers?.pick(issue);
- selected=issue;renderList();renderOverlay();renderDetail();setReviewView('detail',true);focusIssue(issue);
+ selected=issue;renderList();renderOverlay();renderDetail();setReviewView('detail',true);
+ if(focus)focusIssue(taskSheets(issue).find(sheet=>sheet.page===page.page));
  if(followRevit)smartSync.opened(issue,()=>selected?.id===issue.id&&sameTarget(selected.revit,issue.revit)&&
-  rev===issue.revision_id&&page?.page===issue.page&&reviewPanel.dataset.view==='detail');
+  rev===issue.revision_id&&taskSheets(issue).some(i=>i.page===page?.page)&&reviewPanel.dataset.view==='detail');
  const url=new URL(location.href);
  if(issue.status==='markup')url.searchParams.delete('issue');
  else url.searchParams.set('issue',issue.id);
@@ -3180,28 +3792,101 @@ function showIssue(issue,followRevit=true){
 }
 function centerOn(x,y){
  sheetTurn.stop();
- cancelSheetScroll();
+ cancelSheetScroll(false);
  fitView=false;
  layoutSheets();
- const b=stage.getBoundingClientRect(),v=view.getBoundingClientRect();
- const [rx,ry]=forward(x*page.width*zoom,y*page.height*zoom,page.width*zoom,page.height*zoom,currentSheet.rotation);
- view.scrollBy(b.left+rx-v.left-view.clientWidth/2,b.top+ry-v.top-view.clientHeight/2);
+ view.scrollBy(...sheetOffset(currentSheet,x,y));
  rememberScroll();
  trackSheet=false;
  schedule();
 }
-function focusIssue(i,fitBounds=false){
- if(!page||!i?.anchor)return;
- const pts=i.shape?.points||[i.anchor];
- const minX=Math.min(...pts.map(p=>p.x)),maxX=Math.max(...pts.map(p=>p.x));
- const minY=Math.min(...pts.map(p=>p.y)),maxY=Math.max(...pts.map(p=>p.y));
- const spanX=Math.max(160,(maxX-minX)*page.width),spanY=Math.max(120,(maxY-minY)*page.height);
+function markupTarget(i,fitBounds){
+ const pts=i.shape?taskShapes(i.shape).flatMap(shape=>world(shape,page,true)):[toPage(i.anchor,page)];
+ const box=bounds(pts);
+ if(i.shape?.additional?.length)fitBounds=true;
+ const spanX=Math.max(160,box.width),spanY=Math.max(120,box.height);
  const [w,h]=dimensions(spanX,spanY,currentSheet.rotation);
  // Keep the fixed-size draft number visible beyond the shape's bounds.
  const padding=fitBounds?96:48;
  const focusZoom=Math.min(2.5,(view.clientWidth-padding)/w,(view.clientHeight-padding)/h);
- zoom=fitBounds?Math.max(.05,focusZoom):Math.max(zoom,focusZoom);
- centerOn((minX+maxX)/2,(minY+maxY)/2);
+ return {x:box.x/page.width,y:box.y/page.height,scale:fitBounds?Math.max(.05,focusZoom):Math.max(zoom,focusZoom)};
+}
+function focusIssue(i,fitBounds=false){
+ if(!page||!i?.anchor)return;
+ const {x,y,scale}=markupTarget(i,fitBounds);
+ zoom=scale;
+ centerOn(x,y);
+}
+
+// Measure in viewport pixels after layout, so different sheet sizes, rotation,
+// fixed gaps and the appearance of scrollbars cannot shift the final point.
+function sheetOffset(sheet,x=.5,y=.5){
+ const b=sheet.stage.getBoundingClientRect(),v=view.getBoundingClientRect();
+ const [rx,ry]=forward(x,y,1,1,sheet.rotation);
+ return [b.left+b.width*rx-v.left-view.clientWidth/2,b.top+b.height*ry-v.top-view.clientHeight/2];
+}
+function showTravelSheets(show,anchor){
+ const [x,y]=sheetOffset(anchor);
+ for(const sheet of sheets)sheet.stage.hidden=!show&&sheet!==anchor;
+ const [afterX,afterY]=sheetOffset(anchor);
+ view.scrollBy(afterX-x,afterY-y);
+ rememberScroll();
+}
+function finishMarkupMotion(interrupted){
+ const {across,target}=markupMotion;
+ const nearest=interrupted&&across?sheetAt(view.getBoundingClientRect().top+view.clientHeight/2):target;
+ markupMotion=null;
+ if(nearest?.spec&&nearest!==currentSheet)activateSheet(nearest);
+ if(singlePage&&across)showTravelSheets(false,currentSheet);
+ if(interrupted&&target!==currentSheet&&!visibleSheets.has(target)&&!target.preparedImage?.ready)clearTiles(target,true);
+ resumeDetail();
+ schedule();
+}
+function moveToMarkup(target,item){
+ cancelWheelZoom();
+ sheetTurn.stop();
+ const source=currentSheet,across=source!==target;
+ const animate=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+ // Temporarily expose the stack in single-page mode, anchored to the old
+ // sheet. Restore the chosen layout even if the user interrupts the trip.
+ if(animate)markupMotion={across,target};
+ if(animate&&singlePage&&across)showTravelSheets(true,source);
+ if(across)activateSheet(target);
+ const {x,y,scale}=markupTarget(item,true);
+ if(!animate){
+  zoom=scale;
+  centerOn(x,y);
+  return;
+ }
+ trackSheet=fitView=false;
+ rememberScroll();
+ if(browserPDF&&target.spec.prepared)showPreparedSheet(target,true);
+ const steps=markupSteps(zoom,scale,across?fitZoom():zoom,Math.abs(source.index-target.index));
+ function next(start){
+  const step=steps.shift(),initial=zoom;
+  const offset=()=>step.point==='mark'?sheetOffset(target,x,y):sheetOffset(step.point==='source'?source:target);
+  const [dx,dy]=offset();
+  function move(now){
+   const pose=markupFrame(initial,step,now-start);
+   if(zoom!==pose.zoom){
+    zoom=pose.zoom;
+    layoutSheets();
+   }
+   const [left,top]=offset();
+   view.scrollBy(left-dx*(1-pose.progress),top-dy*(1-pose.progress));
+   rememberScroll();
+   deferDetail();
+   schedule();
+   if(pose.progress<1)sheetScroll=requestAnimationFrame(move);
+   else if(steps.length)next(now);
+   else{
+    sheetScroll=0;
+    finishMarkupMotion(false);
+   }
+  }
+  sheetScroll=requestAnimationFrame(move);
+ }
+ next(performance.now());
 }
 const deletedMarkups=new Set();
 const deleteMarkupDialog=$('deleteMarkupDialog');
@@ -3213,48 +3898,95 @@ function markupTitle(item){
 }
 function canDeleteMarkup(issue){
  if(!issue||!drawable(issue)||deletedMarkups.has(issue.id))return false;
- return issue.status==='markup'?issue.author===me.id:me.role==='reviewer'&&issue.reviewer===me.id;
+ if(issue.status==='markup')return issue.author===me.id;
+ return me.role==='reviewer'&&issue.reviewer===me.id||
+  issue.status==='open'&&issue.history?.[0]?.version===0&&issue.history[0].actor===me.id;
 }
 function canEditMarkup(issue){
- if(issue.status==='markup'||issue.status==='open'&&issue.reviewer===me.id)return canDeleteMarkup(issue);
+ if(issue.status==='markup')return canDeleteMarkup(issue);
+ if(issue.status==='open'&&issue.reviewer===me.id)return me.role==='reviewer'&&canDeleteMarkup(issue);
  return issue.assignee===me.id&&canReceiveCorrection(me)&&activeCorrection.has(issue.status)&&drawable(issue)&&!deletedMarkups.has(issue.id);
 }
-function confirmMarkupDeletion(issue){
- if(!canDeleteMarkup(issue)||deleteMarkupDialog.open||document.querySelector('dialog[open]'))return;
- markupToDelete=issue;
- $('deleteMarkupDescription').textContent=markupTitle(issue);
- $('deleteMarkupEffect').textContent=issue.status==='markup'?'This removes the markup from the drawing for everyone.':'This removes the markup and its correction from the drawing and My work.';
+function currentTaskPart(issue){
+ if(selected?.id!==issue.id||!issue.shape.additional?.length)return null;
+ const row=$('detail').querySelector('.task-mark [aria-current][data-part]');
+ return row?Number(row.dataset.part):null;
+}
+function canRemoveTaskMark(issue,index){
+ if(!canDeleteMarkup(issue)||issue.status!=='open'||!issue.shape.additional?.length||!Number.isInteger(index))return false;
+ const mark=index===0?issue.shape:issue.shape.additional[index-1];
+ return !!mark&&!mark.locked;
+}
+function deleteSelectedMark(issue){
+ if(!issue.shape.additional?.length)return confirmMarkupDeletion(issue);
+ const index=currentTaskPart(issue);
+ if(index===null)return notify('Select the markup you want to delete.');
+ confirmMarkupDeletion(issue,index);
+}
+function confirmMarkupDeletion(issue,index=null){
+ if(!canDeleteMarkup(issue)||document.querySelector('dialog[open]'))return;
+ if(index!==null&&!canRemoveTaskMark(issue,index))return notify('This markup cannot be removed. Check its lock and task status.');
+ if(index!==null&&draftEntries.some(({item})=>item.editing?.id===issue.id)){
+  return notify('Finish or discard your task edits first.');
+ }
+ markupToDelete={issue,index};
+ const wholeTask=index===null&&!!issue.shape.additional;
+ const submit=$('confirmDeleteMarkup');
+ submit.disabled=false;
+ submit.textContent=wholeTask?'Delete task':'Delete markup';
+ $('deleteMarkupHeading').textContent=wholeTask?'Delete entire task?':index===null?'Delete markup?':'Delete this markup?';
+ if(index!==null){
+  const parts=taskShapes(issue.shape),part=parts[index],sheet=part.page??issue.page;
+  const local=parts.slice(0,index).filter(p=>(p.page??issue.page)===sheet).length;
+  const note=markNote(part).trim()||(!isEmojiPin(part)&&part.label);
+  $('deleteMarkupDescription').textContent='Sheet '+sheet+' · '+partLabel(part,local)+(note?'\n'+note:'');
+  $('deleteMarkupEffect').textContent='Only this markup will be removed. The task will stay assigned with '+taskCount(parts.length-1)+'.';
+ }else{
+  $('deleteMarkupDescription').textContent=markupTitle(issue);
+  const effect=$('deleteMarkupEffect');
+  if(wholeTask&&issue.shape.additional.length){
+   effect.textContent='This deletes the task and all '+taskCount(issue.shape.additional.length+1)+' for everyone. To delete just one, cancel and use the trash icon beside that markup inside the task.';
+  }else if(wholeTask)effect.textContent='This deletes the task and its last markup for everyone.';
+  else effect.textContent=issue.status==='markup'?'This removes the markup from the drawing for everyone.':'This removes the markup and its correction from the drawing and My work.';
+ }
  $('deleteMarkupError').textContent='';
  deleteMarkupDialog.showModal();
 }
 $('deleteMarkupForm').onsubmit=async event=>{
  event.preventDefault();
- const issue=markupToDelete;
+ if(!markupToDelete)return;
+ const {issue,index}=markupToDelete;
  if(!canDeleteMarkup(issue)||pendingActions.has(issue.id))return;
  const buttons=[...event.currentTarget.querySelectorAll('button')];
  buttons.forEach(button=>button.disabled=true);
  pendingActions.add(issue.id);
  $('deleteMarkupError').textContent='';
  try{
-  const deleted=await api(issue.status==='markup'?'/markups/'+issue.id:'/issues/'+issue.id+'/markup',{method:'DELETE',body:{version:issue.version}});
-  applyIssue(deleted);
+  const path=issue.status==='markup'?'/markups/'+issue.id:'/issues/'+issue.id+(index===null?'/markup':'/task-mark');
+  const body={version:issue.version};
+  if(index!==null)body.index=index;
+  const result=await api(path,{method:'DELETE',body});
+  applyIssue(result);
   deleteMarkupDialog.close();
-  notify('Markup deleted');
+  if(index!==null)scheduleCounters();
+  notify(index===null&&issue.shape.additional?'Task deleted':'Markup deleted');
  }catch(error){
   if(error.status===409){
    try{
     const latest=issue.status==='markup'?(await api('/documents/'+issue.document_id+'/markups?id='+issue.id))[0]:await api('/issues/'+issue.id);
     if(latest)applyIssue(latest);
    }catch{}
+   markupToDelete=null;
    $('deleteMarkupError').textContent='This markup changed. Close this window and select it again.';
   }else $('deleteMarkupError').textContent=error.message;
  }finally{
   pendingActions.delete(issue.id);
   buttons.forEach(button=>button.disabled=false);
+  if(!markupToDelete)$('confirmDeleteMarkup').disabled=true;
  }
 };
 deleteMarkupDialog.addEventListener('cancel',event=>{
- if(markupToDelete&&pendingActions.has(markupToDelete.id))event.preventDefault();
+ if(markupToDelete&&pendingActions.has(markupToDelete.issue.id))event.preventDefault();
 });
 deleteMarkupDialog.addEventListener('close',()=>{
  if(deleteMarkupDialog.open)return;
@@ -3279,10 +4011,12 @@ function rememberMarkupDeletion(id){
   }
  }
  for(const state of sheetDrafts.values()){
-  for(const item of state.items.filter(entry=>entry.editing?.id===id)){
+  const item=state.items.find(entry=>entry.editing?.id===id);
+  if(item){
+   const active=taskItems(item,state).includes(draft);
    removeDraft(state,item);
-   if(item===draft){
-    selectDraft(state.items.at(-1));
+   if(active){
+    selectDraft(activeDrafts.items.at(-1));
     setMarkupTool('pan');
     if(!draft)setReviewView('list');
    }else syncDraftPicker();
@@ -3321,7 +4055,7 @@ function applyIssue(item){
  const existing=issues.find(issue=>issue.id===item.id);
  if(existing&&existing.version>item.version)return;
  issues=existing?issues.map(issue=>issue.id===item.id?item:issue):[...issues,item];
- if(selected?.id===item.id){selected=item;renderDetail();}
+ if(selected?.id===item.id){selected=item;renderDetail();syncTaskBadges();}
  renderList();
  renderOverlay();
 }
@@ -3391,7 +4125,7 @@ function setReplyScreenshot(id,blob){
 async function captureReply(i,fromWork){
  const active=()=>!deletedMarkups.has(i.id)&&(fromWork?workDialog.open&&workSelection?.id===i.id:selected?.id===i.id);
  const correctDrawing=()=>doc?.id===i.document_id&&rev===i.revision_id&&page;
- if(!correctDrawing()||fromWork&&(selected?.id!==i.id||page.page!==i.page)){
+ if(!correctDrawing()||fromWork&&(selected?.id!==i.id||!taskSheets(i).some(sheet=>sheet.page===page.page))){
   await openIssue(i,false);
  }
  if(!active())return;
@@ -3839,6 +4573,62 @@ function revitActions(issue,quick=false){
  return block;
 }
 
+function refreshTaskOverview(){
+ const panel=$('detail').querySelector('.task-overview');
+ if(!panel||!selected)return;
+ panel.replaceWith(taskOverview(selected));
+ revealTaskSelection($('detail').querySelector('.task-marks'));
+ syncTaskBadges();
+}
+function taskOverview(issue,fromWork=false){
+ const panel=el('section',null,'task-overview');
+ const marks=el('div',null,'task-marks');
+ const groups=new Map(taskSheets(issue).map(i=>[i.page,taskShapes(i.shape)]));
+ const active=fromWork?null:page?.page;
+ // Visible row numbers restart per sheet. The API index refers to the versioned whole task.
+ const indices=taskShapes(issue.shape).flatMap((s,index)=>(s.page??issue.page)===active?[index]:[]);
+ const visit=async(number,shape)=>{
+  if(fromWork){
+   workDialog.close();
+   await openIssue(issue,false,'sidebar',number,shape);
+   if(compactLayout.matches&&selected?.id===issue.id)setPanel(reviewToggle,false);
+  }else{
+   if(selected?.id!==issue.id||issue.revision_id!==rev)return;
+   if(compactLayout.matches)setPanel(reviewToggle,false);
+   const sheet=taskSheets(issue).find(i=>i.page===number);
+   await openPage(number,false,shape?{shape,anchor:shape.points[0]}:sheet);
+  }
+ };
+ const header=el('div',null,'task-summary');
+ header.append(el('strong',fromWork?'Open a sheet':taskSummary(issue)));
+ if(!fromWork&&groups.has(active))header.append(action('Show all',()=>{
+  marks.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  scheduleMarkupControls();
+  return visit(active);
+ }));
+ marks.append(...sheetRows(groups,active,number=>visit(number),(shape,index)=>{
+  const row=el('div',null,'task-mark');
+  const pick=action(null,()=>{
+   marks.querySelector('[aria-current]')?.removeAttribute('aria-current');
+   pick.setAttribute('aria-current','true');
+   scheduleMarkupControls();
+   return visit(active,shape);
+  });
+  showMarkRow(pick,shape,index);
+  pick.dataset.index=index;
+  const part=indices[index];
+  pick.dataset.part=part;
+  row.append(pick);
+  const jump=navigationControl(shape,openPage);
+  if(jump)row.append(jump);
+  if(canRemoveTaskMark(issue,part)){
+   row.append(iconAction('trash','Delete '+partLabel(shape,index),()=>confirmMarkupDeletion(issue,part),'remove-task-mark danger'));
+  }
+  return row;
+ }));
+ panel.append(header,marks);
+ return panel;
+}
 function renderDetail(){
  const i=selected,d=$('detail');
  const thread=i&&i.status!=='markup'&&correctionThread(i,d.querySelector('.correction-thread'));
@@ -3860,16 +4650,21 @@ function renderDetail(){
   d.append(heading,info,reactions.markup(i.id),revitActions(i));
  }
  const actions=el('div',null,'actions');
- const jump=navigationControl(i.shape,openPage);
+ const showParts=i.shape.additional&&(i.shape.additional.length||markNote(i.shape).trim());
+ if(showParts){
+  info.after(taskOverview(i));
+  revealTaskSelection(d.querySelector('.task-marks'));
+ }
+ const jump=!showParts&&navigationControl(i.shape,openPage);
  if(jump)actions.append(jump);
  if(canEditMarkup(i)){
-  const edit=action('Edit markup',()=>editMarkup(i),'reply-action');
+  const edit=action(i.shape.additional?.length?'Edit task':'Edit markup',()=>editMarkup(i),'reply-action');
   edit.prepend(icon('pen'));
   actions.append(edit);
  }
  if(layers&&!layerStyle(i).visible)actions.append(el('small','Hidden in Layers · '+layerStyle(i).name));
  if(canDeleteMarkup(i)){
-  const remove=action('Delete markup',()=>confirmMarkupDeletion(i),'markup-delete-button danger');
+  const remove=action(i.shape.additional?'Delete task':'Delete markup',()=>confirmMarkupDeletion(i),'markup-delete-button danger');
   remove.prepend(icon('trash'));
   actions.append(remove);
  }
@@ -4022,7 +4817,7 @@ async function renameFolder(folder,title){
  $('folderDialog').close();
  if(folderView){
   $('catalogTitle').textContent=folder.title;
-  document.title=folder.title+' · MGL Review';
+  document.title=folder.title+' · '+appName;
  }else{
   folders.sort((a,b)=>a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
   const selection=new Set(selectedPdfs());
@@ -4476,7 +5271,7 @@ function notificationCard(item){
  if(item.after==='pending_approval'&&item.note)card.append(el('p',item.note,'notification-message'));
  const footer=el('div',null,'notification-footer');
  const context=el('div',null,'meta');
- context.append(el('p',[item.title,correctionLabel(item.correction_number),item.page?'Sheet '+item.page:null].filter(Boolean).join(' · ')),
+ context.append(el('p',[item.title,correctionLabel(item.correction_number),item.page?taskSummary(item):null].filter(Boolean).join(' · ')),
   el('p','From '+name(item.actor)));
  const error=el('p',null,'notification-error');
  error.setAttribute('role','alert');
@@ -4604,7 +5399,7 @@ function renderWorkItems(scrollTop=workList.scrollTop){
    button.dataset.issue=item.id;
    button.append(el('span',item.instruction,'work-item-title'));
    const info=el('span',null,'issue-info');
-   info.append(correctionStatus(item),iconValue('pages','Sheet',item.page));
+   info.append(correctionStatus(item),iconValue('pages','Sheets',taskSummary(item)));
    const footer=el('span',null,'work-item-footer');
    footer.append(el('span',item.title,'work-item-drawing'));
    if(item.due)footer.append(iconValue('calendar','Deadline',item.due));
@@ -4631,7 +5426,7 @@ function renderWorkThread(){
  const title=el('h3',item.title,'work-drawing-title');
  title.tabIndex=-1;
  const meta=el('div',null,'issue-info');
- meta.append(correctionStatus(i),iconValue('pages','Sheet',i.page),iconValue('flag','Priority',i.priority));
+ meta.append(correctionStatus(i),iconValue('pages','Sheets',taskSummary(i)),iconValue('flag','Priority',i.priority));
  if(i.due)meta.append(iconValue('calendar','Deadline',i.due));
  const drawing=action('Show on drawing',async()=>{
   workDialog.close();
@@ -4642,6 +5437,7 @@ function renderWorkThread(){
  const instruction=el('article',null,'work-instruction');
  instruction.append(el('strong','Assignment'),el('span','From '+name(i.reviewer),'meta'),el('p',i.instruction));
  instruction.append(revitActions(i));
+ if(i.shape.additional?.length)instruction.append(taskOverview(i,true));
  const actions=el('div',null,'correction-controls work-thread-actions');
  const feedback=el('p',null,'correction-feedback work-action-feedback');
  feedback.setAttribute('role','status');
@@ -4990,7 +5786,7 @@ function currentSketch(){
   const shape=pending.hover?{...pending.shape,points:[...pending.shape.points,pending.hover]}:pending.shape;
   return sketchOf({shape,layer_id:pending.target?.layer_id??layers?.current});
  }
- if(sharedDrafts.has(draft)&&reviewPanel.dataset.view==='draft'&&drawable(draft))return sketchOf(draft);
+ if(sharedDrafts.has(draft)&&activeDrafts?.items.includes(draft)&&reviewPanel.dataset.view==='draft'&&drawable(draft))return sketchOf(draft);
 }
 function stopFollowing(){
  if(!follow)return;
@@ -5076,6 +5872,7 @@ async function followPeer(session){
 }
 setInterval(()=>{
  if(browserPDF&&!live.enabled)return;
+ if(markupMotion)return;
  if(!page||!rev||follow?.busy){if(browserPDF)live.publish(null);return;}
  if(follow?.applied){
   // Relay the exact center without accumulating rounding errors between different window sizes.
@@ -5093,7 +5890,7 @@ document.addEventListener('keydown',e=>{if(!page||['INPUT','TEXTAREA','SELECT'].
 const erpOrigin='https://mgl-design-system.pages.dev';
 const verifierHex=bytes=>Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
 async function connectEmbeddedProject(){
- if(window.parent===window)throw Error('Open this Review section from the ERP project page.');
+ if(window.parent===window)throw Error('Open '+appName+' from the ERP project page.');
  const verifier=verifierHex(crypto.getRandomValues(new Uint8Array(32)));
  const input=new TextEncoder().encode('review-embed:'+embeddedProject+':'+verifier);
  const challenge=verifierHex(new Uint8Array(await crypto.subtle.digest('SHA-256',input)));
@@ -5226,6 +6023,7 @@ async function openChatReview(saved,resume){
   onRestored:()=>{$('chatResume').hidden=['chat','draft','drafts'].includes(reviewPanel.dataset.view);},
   browserPDF,customPdfLayers,icon,redraw:renderOverlay,
   assigneeChoices,sharesDrawingWith:id=>browserPDF&&!!me.projects&&!members.includes(id),
+  performerFor:n=>version===revisionLoad&&rev===revision?loadPerformer(sheetByNumber.get(n)):null,
   showDrafts:()=>setReviewView('chat',true),
   clearDrafts(){
    $('chatResume').hidden=true;
@@ -5287,7 +6085,7 @@ async function openChatReview(saved,resume){
      const {sheet}=row;
      const state=draftsForSheet(sheet);
      if(!state||!sheetByNumber.has(sheet))throw Error('Check the drawing revision and sheet numbers.');
-     const item={id:crypto.randomUUID(),layer_id:layer,assignee:row.assignee,...findingMarkup(row,sheetByNumber.get(sheet).spec)};
+     const item={id:crypto.randomUUID(),layer_id:layer,assignee:row.assignee,fromSheet:row.fromSheet,...findingMarkup(row,sheetByNumber.get(sheet).spec)};
      checkedShape(item.shape,manifest.pages.length);
      if(!drawable(item))throw Error('Choose a visible, unlocked markup layer in Layers.');
      return {item,state,sheet};
@@ -5378,7 +6176,10 @@ function compareVersions(before,after,number){
  $('compareDialog').showModal();
  refreshComparison();
 }
-function compareIssue(i){compareVersions(i.revision_id,i.evidence_revision,i.page);}
+function compareIssue(i){
+ const number=rev===i.revision_id&&taskSheets(i).find(s=>s.page===page?.page)?.page;
+ compareVersions(i.revision_id,i.evidence_revision,number||i.page);
+}
 $('compare').onclick=()=>{
  if(page&&revisions.length>=2)compareVersions(revisions.find(r=>r.id!==rev)?.id,rev,page.page);
 };

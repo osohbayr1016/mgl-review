@@ -106,6 +106,7 @@ try {
   await button(p,'Text').click();
   await p.locator('#overlay').click({position:{x:90,y:160}});
   await p.locator('[data-draft][data-layer="'+notes+'"]').waitFor();
+  await p.locator('#taskOptions').click();
   await p.locator('#cancelDraft').click();
   console.log('PASS drag ordering, keyboard equivalent and draft on selected layer');
   await button(p,'Markups').click();

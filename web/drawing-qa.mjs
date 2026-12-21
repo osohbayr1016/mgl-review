@@ -35,7 +35,7 @@ async function api(path, method = 'GET', body) {
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch('/api' + path, {method, headers, body: body && JSON.stringify(body)});
   const result = await response.json();
-  if (!response.ok) throw new Error(response.status === 401 ? 'MGL Review-д нэвтэрнэ үү.' :
+  if (!response.ok) throw new Error(response.status === 401 ? 'MGL Review Studio-д нэвтэрнэ үү.' :
     typeof result.detail === 'string' ? result.detail : 'Хүсэлтийг гүйцэтгэж чадсангүй.');
   return result;
 }
@@ -214,7 +214,7 @@ try {
     options(element('document'), bootstrap.documents.map(row => [row.id, row.title]));
     element('controls').hidden = false;
     await selectDocument();
-  } else element('message').textContent = 'MGL Review-д PDF зураг байршуулна уу.';
+  } else element('message').textContent = 'MGL Review Studio-д PDF зураг байршуулна уу.';
 } catch (error) {
   reportError(error);
 }

@@ -37,7 +37,7 @@ def main():
                 page.mouse.move(box['x']+box['width']*.5,box['y']+box['height']*.4,steps=5)
                 page.mouse.up()
                 page.locator('#instruction').fill('Move door 3000 mm')
-                page.get_by_role('button',name='Add people',exact=True).click()
+                page.get_by_role('button',name='Assign to',exact=True).click()
                 search=page.get_by_role('combobox',name='Search people')
                 suggestion=page.locator('#assigneeSuggestions').get_by_role('option',name='Өсөхбаяр Б.',exact=True)
                 search.fill('Өсөх')
