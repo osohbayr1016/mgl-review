@@ -718,3 +718,62 @@ Team Worker 2db70faa on 98d616d3 adds the private ReviewTasks.list entrypoint fo
 - Published Pages `0b392e4d-97f0-44af-b30d-0542ff8faead` over `a4212c62` from Git base `619e5cd0a0148fa7ccbccc289343cb4e262df917`. Preserve all 1,306 files in `.wrangler/remove-marks-1218/pages/dist`. Only the Pages Worker, index.html, static/workspace.js and static/workspace.css changed. No schema, bindings, ERP, commit or push changes.
 - A member who assigned work can withdraw their open assignment. Open a task and use the trash beside a mark to remove just that mark, or use Select and the canvas trash or Delete key. The separate trash on the Corrections card confirms withdrawal of the whole task. No existing customer data was deleted during testing.
 - Next check discoverability on a dense drawing and real touch screen with authorized accounts.
+
+## Free-tier rendering and cleanup — 2026-12-21
+
+- **Release.** Pages `e2f84238-…` (https://e2f84238.mgl-review.pages.dev) over `0b392e4d`, staged in `.wrangler/free-tier-1221/pages` (1,515 files: the previous live bundle plus this build; earlier PDF.js versions kept for open tabs). All 5 sampled public hashes matched the build. `/healthz` returned ok. `node cloud/erp-smoke.mjs` with the smart-sync, comment-changes, screenshot, mentions, sheet-reviews, prepared and preparation-gate flags passed all 15 groups. No D1 migration, Team Worker or ERP change. No Git commit or push. With the owner's approval, the `mgl-review-native-render` Worker and its container application were then deleted. `wrangler containers list` reports no containers, and `/healthz` stayed ok.
+- **Goal.** Remove the paid server renderer and make zooming and scrolling faster on members' own computers, sized for the real production scale: a few dozen ERP accounts, a handful of active sessions and a few dozen PDFs (under 1 GiB in total, the largest around 200 MiB and 100 sheets).
+- **Design.**
+  - Sheet overviews, thumbnails and sheet names are now prepared in the browser of a revision's first opener and published through `PUT /api/revisions/:id/prepared/:page`.
+  - The `NATIVE_RENDER` binding, `/raster` and `/prepare` routes, the Containers Worker, its Dockerfile and Python server, and the client server-raster fallback were removed.
+  - Each member keeps an immutable local copy of a PDF in Cache Storage after first reading it. It is LRU-bounded and cleared on sign-out.
+  - The PDF.js document stays open for 32 sheets when read locally.
+  - Tile and detail memory budgets follow `navigator.deviceMemory`.
+  - Prepared PNGs are private and immutable in the browser cache.
+  - Sheet-name reading moved to `web/sheet-names.mjs`, a JS port of `engine/sheet_names.py`.
+  - Schema unchanged; no migration.
+- **Dependencies.** All latest stable releases: pdfjs-dist 6.4.299 → 6.5.438 (its new `getNoAlphaContext` canvas-factory method is implemented, and one build patch retargeted), esbuild 0.28.1 → 0.28.2, Playwright 1.65.1 → 1.66.1. Wrangler 4.176.0 and Miniflare 5.20261216.0 are now pinned dev dependencies. `npm audit`: 0 vulnerabilities. Three Miniflare smokes use Miniflare 5's `convertV4MiniflareOptions`.
+- **Verification.**
+  - `npm test` in cloud: 46/46. `node --test tests/*.test.mjs`: 89/89 (4 new sheet-name tests). `npm run build` passed.
+  - Python: 73/74; the one error is the GnuPG backup test, because `gpg` cannot create a test key on this workstation.
+  - New Edge smoke `browser-prepare-smoke.mjs` passed, as did these Edge or Miniflare smokes: approval-queue, catalog-move, chatgpt, draft-reader, layer, markup, markup-motion, markup-text, pdf-complexity, pdf-drop, pdf-render, pdf-versions, performer, reaction, revit-pick, scale, screenshot, sheet-naming, sheet-review, smart-sync, split-view, task-markups, work-conversation, workspace-navigation and the assignee picker.
+  - Results are in BENCHMARK.md.
+- **Test changes.**
+  - Removed `prepared-pdf-smoke.mjs` and `native-render-smoke.mjs`, which tested the removed server renderer. The former's 92-sheet revisit/zero-refetch scenario has no replacement yet.
+  - `sheet-naming-smoke` and `pdf-versions-smoke` no longer start the Python renderer.
+  - `pdf-interaction-smoke.mjs` is stale: it also times out against the previous live bundle, because it mocks an unprepared workspace from before prepared overviews.
+  - `bridge-smoke`, `folder-smoke` and `large-pdf-smoke` need the local FastAPI pilot or an external server and were not run.
+- **CI.** The new `cloud` job runs npm test, viewer tests, the PDF.js-patched build and the production audit. It has not been verified remotely.
+- **Limits.**
+  - A new revision is prepared at the speed of its first opener's computer.
+  - Any member can publish a missing sheet image. The server checks structure and dimensions only.
+  - Sheets beyond both browser renderers' budgets need the original download.
+  - Single-request uploads (25 MiB and under) still hash SHA-256 in the Worker, which can exceed the Workers Free 10 ms CPU limit. Moving to the $0 plan needs that path changed (for example, multipart-only uploads) and a check of the ERP Worker's own plan needs.
+- **Next.**
+  - Measure preparation and navigation with an authorized 100+ MiB Revit set on a typical office PC and a slow connection.
+  - Replace the 92-sheet revisit smoke.
+  - Decide whether to retire the Python pilot (`engine/`, `review/`, root Dockerfile).
+
+## Free-plan uploads and faster processing — 2026-12-21
+
+- **Release.** Pages `b3a82a5d-…` over `e2f84238`, staged in `.wrangler/free-plan-1221/pages` (1,724 files: previous live bundle plus this build). The 5 sampled public hashes matched. `/api/auth/config` reports `pdfPartSize` 8 MiB. `node cloud/erp-smoke.mjs` with all release flags passed 15/15 groups. No migration, Team Worker or ERP change. No Git commit or push. Tabs left open on the previous release fail on PDFs of 25 MiB or less (the single-request route is gone) until refreshed.
+- **Uploads.**
+  - Every PDF uploads as 8 MiB multipart parts, 4 in flight, that stream straight into R2. The single-request `/api/upload` route and its in-Worker SHA-256 were removed, and `/api/auth/config` now reports `pdfPartSize` instead of `singlePdfLimit`.
+  - Attachment streams are no longer hashed, because the checksum was unused.
+  - Duplicate corrected PDFs are detected by the R2 multipart ETag, as large uploads already were.
+  - Nothing in the request path does per-byte work, so the app fits the Workers Free 10 ms CPU limit.
+- **Processing.**
+  - Sheets are prepared from the local file while the PDF uploads: single upload, replace, corrected PDF and batch uploads.
+  - `openPreparation` (web/browser-pdf.mjs) runs independently of the open drawing. PDF.js reads geometry and title blocks; up to 4 PDFium WASM workers render overviews in parallel, with a PDF.js fallback.
+  - `web/sheet-publish.mjs` pipelines rendering, encoding and upload.
+  - Overviews are lossless WebP when the browser can encode it, else PNG. `web/image-format.mjs` validates both on the client and the server, and existing PNG sheets keep working at the same URLs.
+  - `delayPreparation` now honours its backoff delay.
+- **Results.** Upload to open drawing: 26.8 s → 15.1 s in the synthetic 40 MiB / 40 Mbit/s benchmark. Preparation: 359 → 160 ms per heavy A1 sheet. Zoom and scroll unchanged. Details are in BENCHMARK.md.
+- **Verification.**
+  - cloud `npm test`: 48/48, including new tests for multipart for every size and for WebP acceptance and rejection.
+  - `node --test tests/*.test.mjs`: 92/92, including new image-format tests.
+  - All 26 runnable Edge and Miniflare smokes passed. The pdf-drop and smart-sync mocks now speak the multipart protocol. The layer fixture's R2 mock returns null for unknown keys, as R2 does.
+- **Limits.**
+  - The PDFium pool is sized by `hardwareConcurrency` and `deviceMemory`; low-memory devices use one worker.
+  - Lossless WebP relies on Chromium; other browsers send PNG.
+  - Not yet measured on a real 100+ MiB Revit set or a typical office PC and connection.

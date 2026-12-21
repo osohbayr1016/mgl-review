@@ -1,43 +1,56 @@
 # Deployment and operations runbook
 
-## Cloudflare Pages production pilot
+## Cloudflare production (free tier) — current
 
-`mgl-review.pages.dev` is the MGL E&C Pages production hostname for the engineering review test. The production bindings are `DB` (`mgl-review-db`, D1), `FILES` (`mgl-review-files`, private R2), and `ERP_AUTH` (the company ERP Worker's `ReviewAuth` service entrypoint). D1 holds Review identities, sessions, document membership, immutable revision metadata, markups, evidence references, and the journal and audit records. R2 holds original PDFs and attachments. Pages authorizes every asset read and handles PDF byte ranges. The API rejects other hostnames, including deployment aliases.
+`mgl-review.pages.dev` is the MGL E&C production hostname. Since Pages release `e2f84238` (2026-12-21), the app no longer uses a server-side PDF renderer. It uses only the products below, which all have free allowances. The retired Container Worker and its container application were deleted the same day:
 
-The deployed browser uses PDF.js for sheet geometry, previews, text search and detail tiles. It reconciles concurrent edits through the authenticated journal. A PDF can be up to 2 GiB and 200 sheets. Files above 25 MiB use parallel 16 MiB R2 parts. Reselecting the same file and upload details in the same browser tab resumes confirmed parts for up to 24 hours. Uploads reserve storage in D1 against 5 GiB per uploader and 20 GiB overall. Attachments have a 20 MiB limit. A revision becomes visible after the multipart object and its length are verified and the metadata transaction commits. Expired incomplete reservations are reclaimed on subsequent large uploads. A completed object awaiting metadata stays private and keeps its reservation.
+| Piece | Cloudflare product | Purpose |
+|---|---|---|
+| `mgl-review` Pages project (`cloud/worker.mjs`) | Pages + Functions | Static viewer and the authorized `/api` |
+| `mgl-review-db` | D1 | Identities, sessions, membership, revisions, markups, journal and audit |
+| `mgl-review-files` | R2 (private) | Original PDFs, attachments and prepared sheet images |
+| `mgl-review-team` (`cloud/team-worker.mjs`) | Worker + SQLite Durable Object + cron | Live drawing rooms and ERP notice retries |
+| `ERP_AUTH` | Service binding to the company ERP Worker | Sign-in and project permissions |
 
-Opening a hosted drawing waits for server preparation of every sheet, followed by browser decoding of the selected image. The uploader's selected file is available for upload validation and later requested detail. Browser validation checks PDF structure, page count and geometry with a 32 MiB source-read budget. The active detail and search worker has a 128 MiB source-read budget. Keep the pilot synthetic until the real-Revit fidelity, load, security and recovery gates are closed. Native PDFium and annotated PDF export are available on the local path.
+At current scale (a few dozen ERP accounts, a handful of active sessions and a few dozen PDFs totalling under 1 GiB as of 2026-12-21) request, D1 and R2 usage stay well inside the free allowances. R2 egress is free. Keep originals under the 10 GB free R2 storage.
 
-The hosted renderer uses software-backed Canvas 2D and checks raster and temporary canvas allocations. The browser may reduce the displayed resolution of large embedded scans. A sheet that reaches PDF.js's drawing complexity limit automatically uses the same-origin PDFium WASM worker. Its versioned assets load on demand and use immutable caching. The worker reads the selected file or the authorized original endpoint and applies separate read, memory and time limits. Use the original-PDF download when a sheet exceeds the available renderer budgets. Worker limits do not measure browser compositor memory or workstation RAM.
+**Workers Free plan (10 ms CPU per request).**
+- Every PDF, whatever its size, uploads through `/api/pdf-uploads` in 8 MiB parts that stream straight into R2. The single-request `/api/upload` route, which hashed files in the Worker, was removed.
+- Attachments are no longer hashed, because nothing used the checksum. Duplicate corrected PDFs are still detected through R2's multipart ETag.
+- The largest remaining per-request CPU work is decoding a screenshot reply of up to 768 KB or a markup image of up to 64 KB.
+- The ERP Worker `mgl-progress-api` is a separate Worker; check its own needs before changing the account's plan.
 
-From `cloud/`, use Node 24 and Wrangler, with the MGL E&C account selected through `CLOUDFLARE_ACCOUNT_ID`:
+**PDF rendering happens on each member's computer.**
+
+- **Preparation.** The uploader's browser prepares sheets from the local file while the PDF uploads (single and batch uploads). A pool of up to 4 PDFium WASM workers renders the 2048 px overviews and thumbnails in parallel, and PDF.js reads each sheet's number and title. Results go out with `PUT /api/revisions/:id/prepared/:page` as soon as the revision exists. If preparation is interrupted, the first member to open the revision prepares the missing sheets.
+- **Image format.** Overviews are lossless WebP when the browser encodes it (Chromium/Edge): 2–8× smaller than PNG for the same pixels. Other browsers send PNG. The server accepts only PNG or lossless VP8L WebP, through the shared `web/image-format.mjs`, and serves either from the same `…/fit.png` URL with the right content type. Earlier sheets stay PNG.
+- **Caching and budget.** Prepared images are served `private, max-age=31536000, immutable`, so a browser downloads each one only once. Preview storage stays capped at 256 MiB per revision.
+- **Detail.** Zoomed detail tiles are rendered locally by PDF.js. A sheet that exceeds PDF.js's drawing-complexity limit uses the same-origin PDFium WASM worker. Use the original-PDF download when a sheet exceeds both renderers' budgets.
+- **Local copy.** The first time a member reads the PDF itself (detail zoom, layers, search or object picking), the browser downloads the immutable original once into Cache Storage. Later renders, zooms, searches and reopenings read local disk with no server requests. The copy is limited to 40 % of the site's storage quota and at most 4 GiB, evicting least recently used revisions first. Sign-out deletes it.
+- **Memory budgets.** Rendered-tile memory follows `navigator.deviceMemory`. Machines with 8 GB or more keep 224 MiB of tiles and a 48 MiB visible detail budget. Phones keep the earlier 24 MiB / 16 MiB.
+
+Tradeoffs: preparation uses the uploader's CPU, about 0.13–0.16 s per heavy A1 sheet on a 20-thread workstation (slower on smaller PCs). Any member can publish a missing sheet image. The server checks membership, PNG structure and exact dimensions, but cannot prove that the image matches the PDF. This is acceptable for an internal team and is recorded in ARCHITECTURE.md.
+
+From `cloud/`, use Node 24. Wrangler is pinned in `package.json` (run it with `npx wrangler`); select the MGL E&C account through `CLOUDFLARE_ACCOUNT_ID`:
 
 ```powershell
 $env:NODE_OPTIONS = '--dns-result-order=ipv4first'
 npm.cmd ci
 npm.cmd test
+node --test ..\tests\*.test.mjs
 npm.cmd run build
-wrangler.cmd d1 migrations apply mgl-review-db --remote --env production
-wrangler.cmd deploy --config wrangler.team.jsonc
-wrangler.cmd pages deploy dist --project-name mgl-review --branch main
+node browser-prepare-smoke.mjs dist
+npx wrangler d1 migrations apply mgl-review-db --remote --env production
+npx wrangler deploy --config wrangler.team.jsonc
+npx wrangler pages deploy dist --project-name mgl-review --branch main
 node erp-smoke.mjs
 ```
 
-Release any required ERP `ReviewAuth` change before Review Pages. The `mgl-review-team` Worker hosts the private drawing rooms and runs the ERP retry schedule. Keep the previous live PDF.js assets in the Pages bundle during upgrades so open tabs can finish loading. The production smoke test exercises the private ERP binding, verifies access denials and follows the Review sign-in link to ERP in Edge. Use `node smoke.mjs` only for a local-token environment. `GET /healthz` checks the D1 schema, R2 binding, and company ERP integration. A Pages rollback reverts the deployed code, while D1 and R2 retain their records.
+Release any required ERP `ReviewAuth` change before Review Pages. Keep the previous live PDF.js assets in the Pages bundle during upgrades so open tabs can finish loading. `GET /healthz` checks the D1 schema, the R2 binding and the company ERP integration. A Pages rollback reverts the deployed code, while D1 and R2 keep their records. Older Pages versions still work with the additive schema.
 
-Base scoped releases on the current deployed bundle so worker and viewer improvements carry forward when other assets change. The production smoke test also verifies that the live viewer loads the versioned PDF worker and its software canvas limits.
+### Retired: native renderer Container
 
-### Native PDF raster fallback
-
-Deploy the private `mgl-review-native-render` Worker from `cloud/wrangler.native-render.jsonc`. Build the Dockerfile from the repository root or use a verified Linux/amd64 image in the account's private registry. The Pages production configuration binds this Worker as `NATIVE_RENDER`. Apply the additive `0005_native_raster_pages.sql` migration before publishing Pages. The Worker has no public URL and the readiness request is available through its service binding. Run the native Edge smoke with the previous and candidate builds and run the production ERP smoke with `MGL_NATIVE_RELEASE=1`. Retain the previous versioned PDF assets for active tabs. Roll back Pages first if renderer integration needs to be withdrawn. Old Pages versions can run with the additional D1 table.
-
-The two on-demand Container instances can incur Cloudflare usage charges. Source staging reads the complete original on a cold revision, and its duration can dominate for large files. Browser geometry and text extraction remain subject to their own budgets. Measure cold source transfer and first visible region separately from warm zoom and cached regions.
-
-### Prepared PDF pages
-
-Apply `0006_prepared_pdf_pages.sql` before releasing the native renderer Worker and Pages. Deploy the native Worker with the updated Linux image, the Review D1 and R2 bindings, and its minute schedule. The schedule resumes unfinished pages and backfills earlier revisions, including legacy partial jobs. Upload publication also requests immediate preparation when the renderer is available. Verify the rollout reports the replacement image. Run `node prepared-pdf-smoke.mjs BASELINE_DIST CANDIDATE_DIST` and the production ERP smoke with `MGL_NATIVE_RELEASE=1` and `MGL_PREPARED_RELEASE=1`.
-
-Prepared PNGs are stored in the private R2 bucket under `revisions/<id>/prepared-v1/`. The job publishes the dimensions and scale after both the fit image and thumbnail have been saved. Each invocation attempts up to 40 missing sheets. When an attempt fails, the cursor rotates through the other missing sheets and the minute schedule retries. The renderer can use smaller lossless overviews with a longer render deadline after an invocation makes no progress. Preview storage is capped at 256 MiB per revision, with at least 320 KiB budgeted for each remaining sheet. The hosted viewer keeps the progress screen until the entire revision is ready and the selected sheet decodes. It automatically retries temporary status and image failures. Use `MGL_PREPARATION_GATE=1` with the prepared PDF browser smoke to test the loading screen, markup, comparison and automatic retry. Roll back Pages first if needed. The additive D1 schema and prepared R2 files can remain in place.
+The `mgl-review-native-render` Worker (Cloudflare Containers, Workers Paid plan) and its `NATIVE_RENDER` binding were removed from the source on 2026-12-21. Its D1 tables (`native_raster_pages`, `review_preview_jobs` lease columns) stay in place unused, and earlier prepared images in R2 remain valid. The deployed Worker was deleted on 2026-12-21 with `wrangler delete --name mgl-review-native-render`. Its container application `mgl-review-native-render-nativeraster` was deleted separately with `wrangler containers delete`, because deleting a Worker leaves its container application running and billing. The account now lists no containers. Run Wrangler outside `cloud/`, or it treats the command as a Pages project. The pre-removal source is kept in Git history and under the local ref `refs/backup/pre-refactor-2026-12-21`.
 
 ## Sheet review
 

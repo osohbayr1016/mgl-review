@@ -1,19 +1,18 @@
 // All uploads stay on loopback. --live checks public viewer bytes against the staged build.
 import assert from 'node:assert/strict';
-import {execFileSync,spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
-import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {resolve,extname,sep} from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {PDFDocument,rgb} from 'pdf-lib';
 import {chromium} from 'playwright';
 import {digest} from './http.mjs';
-import {prepareDueRevision} from './prepared-pages.mjs';
 
-const {Miniflare}=createRequire(import.meta.url)(process.env.MINIFLARE_PATH||'miniflare');
+const miniflare=createRequire(import.meta.url)(process.env.MINIFLARE_PATH||'miniflare');
+const {Miniflare}=miniflare;
+// Miniflare 5 converts the earlier single-Worker options with its own helper.
+const v4Options=options=>miniflare.convertV4MiniflareOptions?.(options)??options;
 const root=resolve(process.argv[2]||'dist'),repo=fileURLToPath(new URL('../',import.meta.url));
 const types={'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css',
   '.wasm':'application/wasm','.json':'application/json','.svg':'image/svg+xml'};
@@ -39,50 +38,21 @@ async function sample(colors,large=false){
   return {name:'Drawing.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())};
 }
 
-const reservation=createServer().listen(0,'127.0.0.1');
-await once(reservation,'listening');
-const port=reservation.address().port;
-await new Promise(done=>reservation.close(done));
-const base='http://127.0.0.1:'+port;
 const python=process.env.MGL_RENDER_PYTHON||'python';
-const native=spawn(python,['cloud/native-render/server.py'],{cwd:repo,windowsHide:true,
-  env:{...process.env,PYTHONPATH:repo,RENDER_HOST:'127.0.0.1',RENDER_PORT:String(port)},stdio:['ignore','inherit','inherit']});
-const failures=[],prepared=[];
+const failures=[];
 let mf,browser,db,bucket;
-async function prepare(request){
-  const revision=new URL(request.url).pathname.split('/').pop();
-  try{
-    const original=await bucket.get('revisions/'+revision+'/original.pdf');
-    const source=Buffer.from(await original.arrayBuffer());
-    const size=16*1024**2;
-    for(let offset=0;offset<source.length;offset+=size){
-      const sent=await fetch(base+'/source/'+revision+'?offset='+offset+'&total='+source.length,
-        {method:'PUT',body:source.subarray(offset,offset+size)});
-      assert.equal(sent.status,204);
-    }
-    await prepareDueRevision({DB:{withSession:()=>db},FILES:bucket},job=>
-      fetch(base+'/prepare/'+revision,{method:'POST',body:JSON.stringify(job)}),revision);
-    const state=await db.prepare('SELECT state FROM review_preview_jobs WHERE revision=?').bind(revision).first('state');
-    assert.equal(state,'ready');
-    prepared.push(revision);
-    return new Response(null,{status:204});
-  }catch(error){console.error(error);failures.push(error.message);return new Response(null,{status:500});}
-}
+// Sheets are prepared by the uploader's browser and published through the
+// Pages Worker. No server-side renderer binding exists.
 try{
-  for(let i=0;;i++){
-    try{if((await fetch(base+'/health',{method:'HEAD'})).ok)break;}catch{}
-    assert(i<60&&native.exitCode===null,'Native server did not start');
-    await delay(100);
-  }
-  mf=new Miniflare({host:'127.0.0.1',https:true,modules:true,script:readFileSync(resolve(root,'_worker.js'),'utf8'),
+  mf=new Miniflare(v4Options({host:'127.0.0.1',https:true,modules:true,script:readFileSync(resolve(root,'_worker.js'),'utf8'),
     compatibilityDate:'2026-08-06',bindings:{ALLOW_LOCAL:'1'},d1Databases:['DB'],r2Buckets:['FILES'],
-    serviceBindings:{NATIVE_RENDER:prepare,ASSETS:request=>{
+    serviceBindings:{ASSETS:request=>{
       const path=new URL(request.url).pathname;
       const file=resolve(root,path==='/'||path.startsWith('/projects/')?'index.html':'.'+path);
       if(!file.startsWith(root+sep))return new Response(null,{status:404});
       try{return new Response(published.get(file)??readFileSync(file),{headers:{'Content-Type':types[extname(file)]||'application/octet-stream'}});}
       catch{return new Response(null,{status:404});}
-    }}});
+    }}}));
   const origin=(await mf.ready).origin;
   db=await mf.getD1Database('DB');
   bucket=await mf.getR2Bucket('FILES');
@@ -189,11 +159,12 @@ print(json.dumps(parts))`;
     const original=await ctx.request.get(origin+'/api/revisions/'+id+'/original');
     assert.ok((await original.body()).equals(file.buffer));
   }
-  assert.deepEqual(prepared,[first.id,second,third]);
+  for(const id of [first.id,second,third]){
+    assert.equal(await db.prepare('SELECT state FROM review_preview_jobs WHERE revision=?').bind(id).first('state'),'ready');
+  }
   assert.deepEqual(failures,[]);
   console.log('PASS V3 multipart from V1, latest after reload, independent images and byte-identical originals');
 }finally{
   await browser?.close();
   await mf?.dispose();
-  native.kill();
 }

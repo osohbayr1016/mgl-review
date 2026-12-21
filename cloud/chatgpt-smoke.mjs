@@ -30,7 +30,7 @@ let page=await ctx.newPage();
 ctx.setDefaultTimeout(12000);
 const errors=[], writes=[], outside=[], markupRequests=[], assignmentRequests=[];
 let rejectMarkup=false, rejectAssignment=false, pendingMarkup;
-let actor=owner, deny=false, fetches=0, manifests=0, hold, workerCount=0;
+let actor=owner, deny=false, fetches=0, downloads=0, manifests=0, hold, workerCount=0;
 page.on('worker',worker=>{if (worker.url().includes('chatgpt-worker.mjs')) workerCount++;});
 const png=Buffer.from(await page.evaluate(()=>{
   const c=document.createElement('canvas');
@@ -93,6 +93,11 @@ await ctx.route('**/*',async route=>{
   if(p.includes('/prepared/')){
     if(hold && req.resourceType()==='fetch' && p.endsWith('/2/fit.png'))await hold.promise;
     return route.fulfill({contentType:'image/png',body:png});
+  }
+  if(p.endsWith('/original')&&!req.headers().range){
+    // One background copy is kept on this computer after the PDF is first read.
+    downloads++;
+    return route.fulfill({body:original,headers:{'Content-Type':'application/pdf','Content-Length':String(original.length)}});
   }
   if(p.endsWith('/original')){
     fetches++;
@@ -386,7 +391,7 @@ try{
   const detailed=page.waitForEvent('download');
   await by('chatPDF').click();
   assert.equal(await checkPaper(await detailed,1),singleCode);
-  assert(fetches>0);
+  assert(fetches+downloads>0);
   await page.evaluate(()=>window.rejectCopy=true);
   await by('chatCopy').click();
   assert.match(await by('chatLaunchStatus').innerText(),/Clipboard unavailable/);

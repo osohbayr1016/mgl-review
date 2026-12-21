@@ -1,9 +1,11 @@
 import { hex, HttpError, now, require } from './http.mjs';
 
 const mib = 1024 * 1024;
-export const singlePdfLimit = 25 * mib;
 export const pdfLimit = 2 * 1024 * mib;
-export const pdfPartSize = 16 * mib;
+// Every PDF is sent in parts that stream straight into R2, so the Worker does
+// no per-byte work and stays inside the Workers Free CPU limit. 8 MiB parts
+// (R2's minimum is 5 MiB) let the browser keep several requests in flight.
+export const pdfPartSize = 8 * mib;
 export const attachmentLimit = 20 * mib;
 const userLimit = 5 * 1024 * mib;
 const totalLimit = 20 * 1024 * mib;
@@ -80,8 +82,9 @@ export async function publishFile(db, bucket, { key, author, data, bytes = data.
     const put = body => bucket.put(key, body, {
       onlyIf: new Headers({ 'If-None-Match': '*' }), httpMetadata: { contentType: type }
     });
+    // Hash a stream only when its statements record the checksum.
     const { object: stored, sha256 } = data instanceof ReadableStream
-      ? await streamToR2(data, bytes, put, true) : { object: await put(data) };
+      ? await streamToR2(data, bytes, put, typeof statements === 'function') : { object: await put(data) };
     require(stored, 409, 'Upload already exists');
     wroteObject = true;
     require(stored.size === bytes, 503, 'Uploaded file length could not be verified');

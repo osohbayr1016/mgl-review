@@ -68,9 +68,15 @@ try{
       return route.continue();
     }
     if(url.origin!==origin)return route.abort();
-    if(p==='/api/upload'&&req.method()==='POST'){
+    // Every PDF uses the multipart protocol, whatever its size.
+    if(p==='/api/pdf-uploads'&&req.method()==='POST'){
       assert.equal(url.searchParams.get('doc'),doc);
-      assert.equal(req.headers()['x-mgl-pdf-pages'],'2');
+      assert.equal(req.postDataJSON().pages,2);
+      return route.fulfill({json:{id:req.postDataJSON().id,partSize:8*1024**2,uploadedParts:[]}});
+    }
+    if(/^\/api\/pdf-uploads\/[a-f0-9]{32}\/parts\/\d+$/.test(p))return route.fulfill({json:{number:1}});
+    if(p.includes('/prepared/')&&req.method()==='PUT')return route.fulfill({json:{page:1,prepared:2,total:2}});
+    if(/^\/api\/pdf-uploads\/[a-f0-9]{32}\/complete$/.test(p)){
       sqlite.exec("INSERT INTO assets VALUES('new.pdf','peer',123,1,'2026-12-14');"+
         "INSERT INTO revisions VALUES('"+next+"','"+doc+"','peer','new.pdf','newhash',2,'2026-12-14');"+
         "INSERT INTO review_prepared_pages(revision,page,width,height,scale,sheet_number) VALUES('"+next+"',1,600,800,1,'A101'),('"+next+"',2,600,800,1,'A102');"+

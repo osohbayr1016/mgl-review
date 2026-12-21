@@ -26,7 +26,7 @@ for (const file of ['workspace.js', 'workspace.css', 'assignee-search.mjs', 'geo
   'markup-model.mjs', 'markup-geometry.mjs', 'markup-svg.mjs', 'markup-controls.mjs', 'polygon-clip.mjs',
   'chatgpt-review.mjs', 'chatgpt-worker.mjs', 'sheet-reviews.mjs',
   'approval-queue.mjs', 'approval-queue.css',
-  'layer-model.mjs', 'layer-panel.mjs', 'layer-output.mjs']) {
+  'layer-model.mjs', 'layer-panel.mjs', 'layer-output.mjs', 'pdf-cache.mjs', 'sheet-names.mjs', 'sheet-publish.mjs', 'image-format.mjs']) {
   await cp(location(`../web/${file}`), location(`dist/static/${file}`));
 }
 await build({ stdin:{contents:"export { PDFDocument, PDFName, PDFHexString, PDFArray, PDFDict, PDFOperator, degrees } from 'pdf-lib';",
@@ -50,7 +50,7 @@ function replacePDFJS(source, original, replacement) {
 
 // Keep the unmodified ingest checks. For an already indexed remote revision,
 // defer the PDF.js tail-page walk if its stored count agrees with the catalog.
-// PDF.js 6.4.299 otherwise reads every first-level page dictionary at startup.
+// PDF.js otherwise reads every first-level page dictionary at startup.
 let pdfAPI = replacePDFJS(await readFile(location(`${vendor}/build/pdf.mjs`), 'utf8'),
   '    evaluatorOptions: {\n      maxImageSize,',
   '    evaluatorOptions: {\n      mglReviewPageCount: Number.isSafeInteger(src.mglReviewPageCount) ? src.mglReviewPageCount : 0,\n      maxImageSize,');
@@ -59,12 +59,12 @@ let pdfAPI = replacePDFJS(await readFile(location(`${vendor}/build/pdf.mjs`), 'u
 pdfAPI = replacePDFJS(pdfAPI, '    intentState.operatorList.lastChunk = operatorListChunk.lastChunk;',
   `    intentState.operatorList.lastChunk = operatorListChunk.lastChunk;
     intentState.operatorList.reviewParsed = operatorListChunk.reviewParsed;`);
-pdfAPI = replacePDFJS(pdfAPI, '    if (this.operatorListIdx === this.operatorList.argsArray.length) {',
+pdfAPI = replacePDFJS(pdfAPI, '    if (this.operatorListIdx === operatorList.argsArray.length) {',
   `    if (this.task.onReviewProgress && this.operatorListIdx > 0) {
-      const parsed = this.operatorList.lastChunk ? 1 : this.operatorList.reviewParsed;
-      if (parsed > 0) this.task.onReviewProgress(parsed * this.operatorListIdx / this.operatorList.argsArray.length);
+      const parsed = operatorList.lastChunk ? 1 : operatorList.reviewParsed;
+      if (parsed > 0) this.task.onReviewProgress(parsed * this.operatorListIdx / operatorList.argsArray.length);
     }
-    if (this.operatorListIdx === this.operatorList.argsArray.length) {`);
+    if (this.operatorListIdx === operatorList.argsArray.length) {`);
 // Scope appearance changes to actual paint calls. Saving the context at BDC
 // would also undo PDF graphics-state changes intended to survive EMC.
 pdfAPI = replacePDFJS(pdfAPI, 'visible: this.optionalContentConfig.isVisible(properties)',

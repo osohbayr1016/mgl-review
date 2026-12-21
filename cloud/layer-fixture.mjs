@@ -86,6 +86,8 @@ export async function fixture(worker,source=drawing()) {
         const body = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
         return {body,size:body.length};
       }
+      // Like R2, a missing key (such as a WebP overview never stored) is null.
+      if (key !== 'original.pdf') return null;
       hits[range?'range':'full']++;
       return {body:range ? source.subarray(range.offset,range.offset+range.length) : source,size:source.length,httpEtag:'fixture'};
     }

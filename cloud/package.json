@@ -9,11 +9,13 @@
   },
   "dependencies": {
     "@embedpdf/pdfium": "2.15.1",
-    "esbuild": "0.28.1",
+    "esbuild": "0.28.2",
     "pdf-lib": "1.17.1",
-    "pdfjs-dist": "6.4.299"
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
-    "playwright": "1.65.1"
+    "miniflare": "5.20261216.0",
+    "playwright": "1.66.1",
+    "wrangler": "4.176.0"
   }
 }

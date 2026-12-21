@@ -8,12 +8,15 @@ import { chromium } from 'playwright';
 import { PDFDocument } from 'pdf-lib';
 import { digest } from './http.mjs';
 
-const { Miniflare } = createRequire(import.meta.url)(process.env.MINIFLARE_PATH || 'miniflare');
+const miniflare=createRequire(import.meta.url)(process.env.MINIFLARE_PATH || 'miniflare');
+const {Miniflare}=miniflare;
+// Miniflare 5 converts the earlier single-Worker options with its own helper.
+const v4Options=options=>miniflare.convertV4MiniflareOptions?.(options)??options;
 const root = resolve(process.argv[2] || 'dist'), live = process.argv.includes('--live');
 const origin = 'https://mgl-review.pages.dev';
-const mf = new Miniflare({host:'127.0.0.1',modules:true,script:readFileSync(resolve(root,'_worker.js'),'utf8'),
+const mf = new Miniflare(v4Options({host:'127.0.0.1',modules:true,script:readFileSync(resolve(root,'_worker.js'),'utf8'),
   compatibilityDate:'2026-08-06',bindings:{PRODUCTION_HOST:new URL(origin).hostname},
-  d1Databases:['DB'],r2Buckets:['FILES']});
+  d1Databases:['DB'],r2Buckets:['FILES']}));
 const errors = [], moves = [], folder = 'f'.repeat(32);
 let browser;
 try {

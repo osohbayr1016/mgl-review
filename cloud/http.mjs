@@ -78,7 +78,12 @@ export function nonempty(value, limit, label) {
 
 export function secure(response, tls, immutable = false, frameOrigin = null) {
   const headers = new Headers(response.headers);
-  headers.set('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'private, no-store');
+  // Authorized, never-changing files (prepared sheet images) may stay in the
+  // member's own browser cache. Shared caches must still not keep them.
+  const privateImmutable = response.ok && headers.get('X-Review-Private-Immutable') === '1';
+  headers.delete('X-Review-Private-Immutable');
+  headers.set('Cache-Control', immutable ? 'public, max-age=31536000, immutable' :
+    privateImmutable ? 'private, max-age=31536000, immutable' : 'private, no-store');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'no-referrer');
   if (frameOrigin || immutable) headers.set('Cross-Origin-Embedder-Policy', 'credentialless');

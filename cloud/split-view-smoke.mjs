@@ -29,7 +29,7 @@ const workspace={revision:r,manifest:manifests.get(r),members:[me.id],revisions:
 const browser=await chromium.launch({channel:process.env.PLAYWRIGHT_BROWSER_CHANNEL||(process.platform==='win32'?'msedge':undefined)});
 const page=await browser.newPage({viewport:{width:1440,height:950}});
 page.setDefaultTimeout(10000);
-const errors=[],ranges=[],writes=[];
+const errors=[],ranges=[],writes=[],downloads=[];
 const referenceDetail=Promise.withResolvers();
 page.on('pageerror',error=>{errors.push(error.message);console.error(error.message);});
 const images=new Map();
@@ -80,6 +80,12 @@ await page.route('**/*',async route=>{
   return json(manifests.get(id));
  }
  if(action==='prepared')return route.fulfill({contentType:'image/png',body:images.get(id+n)});
+ if(action==='original'&&!req.headers().range){
+  // The one-time local copy is separate from on-demand range reads.
+  downloads.push(id);
+  const body=originals.get(id);
+  return route.fulfill({headers:{'Content-Type':'application/pdf','Content-Length':String(body.length)},body});
+ }
  if(action==='original'){
   const body=originals.get(id);
   ranges.push([id,req.headers().range]);
@@ -188,6 +194,7 @@ try{
  const [[red,green,blue]]=await samples(thumb,[.25],true);
  assert.ok(red>200&&green<110&&blue<110,'red reference square should move to the upper quarter of the thumbnail');
  assert.deepEqual(ranges,[]);
+ assert.deepEqual(downloads,[],'Browsing prepared sheets never downloads the original');
  // Selecting a drawing tool reads the performer on the primary sheet.
  // Keep this request separate from the subsequent split-view checks.
  const performerRead=page.waitForRequest('**/revisions/'+r+'/original');

@@ -36,3 +36,12 @@ Read the final P7 checkpoint at the end of ROADMAP.md and DEPLOYMENT.md. The lat
 
 ## Latest continuation — workflow speed build
 Read the final workflow sections of ROADMAP.md, BENCHMARK.md and ARCHITECTURE.md. Preserve the exact-revision bootstrap/snapshot path, delta reconciliation and replay cursor, and keep server-authoritative approval transitions. Run the automated and browser smoke tests on a supported workstation. Real browser and Revit corpus profiling remain priorities for production certification.
+
+## Latest continuation — free-tier browser rendering (2026-12-21)
+Read "Current system design" at the top of ARCHITECTURE.md and the newest ROADMAP.md entry first.
+- **Production path.** `cloud/` (Pages Worker, D1, R2, live-room Worker) plus `web/`. PDFs render only in members' browsers: PDF.js tiles, PDFium WASM for complex sheets, browser-prepared overviews rendered during upload by a PDFium worker pool as lossless WebP (`openPreparation`, `web/sheet-publish.mjs`, `cloud/prepared-pages.mjs`) and a local Cache Storage copy (`web/pdf-cache.mjs`).
+- **No server renderer.** Do not reintroduce Containers or any other paid renderer without a benchmark and a cost decision from the owner.
+- **Verify every viewer change.** Run `cd cloud && npm test && node --test ../tests/*.test.mjs && npm run build && node browser-prepare-smoke.mjs`. Run `node zoom-scroll-bench.mjs OLD_DIST dist` for render-speed changes and `node upload-bench.mjs OLD_DIST dist` for upload and preparation changes.
+- **Workers Free plan.** PDFs upload only as multipart parts that stream into R2. Do not add per-byte Worker work such as hashing, image decoding or PDF parsing.
+- **Engine and patch guards.** Keep PDF.js upgrades behind the build's patch guards and the canvas-factory contract in `web/pdf-render-limits.mjs`.
+- **Python pilot.** `engine/`, `review/`, `scripts/` and the Python tests are the local pilot, not production.

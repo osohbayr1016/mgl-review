@@ -57,8 +57,12 @@ const locked=item=>!!item&&!!layerStyle(item)?.locked;
 const drawable=item=>!layers||!!layerStyle(item)?.visible&&!locked(item);
 let sheets=[],sheetByNumber=new Map(),visibleSheets=new Set(),currentSheet,stage,overlay,estimatedSize;
 let observedScrollTop=0,trackSheet=false,pageLoad=0;
-const rasterCaches=[8,16].map(mib=>({limit:mib*1024**2,bytes:0,tiles:new Map()}));
-const visibleDetailBytes=16*1024**2;
+// Size the rendered-tile memory to the device. Desktops keep many more tiles,
+// so zooming back or scrolling to a recent sheet reuses pixels instantly.
+// navigator.deviceMemory is capped at 8 by browsers; phones keep the small budget.
+const deviceMemory=navigator.deviceMemory??4;
+const rasterCaches=(deviceMemory>=8?[32,192]:deviceMemory>=4?[16,64]:[8,16]).map(mib=>({limit:mib*1024**2,bytes:0,tiles:new Map()}));
+const visibleDetailBytes=(deviceMemory>=8?48:deviceMemory>=4?24:16)*1024**2;
 let detailTimer, wheelFrame, wheelZoom, observedScrollLeft=0;
 const fmt=s=>s.replaceAll('_',' '), name=id=>employees.find(e=>e.id===id)?.name||id;const notify=t=>$('toast').textContent=t;function safe(fn){return async(...args)=>{try{await fn(...args);notify('');}catch(e){notify(e.message);}}}
 async function api(path,opts={}){
@@ -1218,6 +1222,8 @@ $('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('/login',{met
 $('logout').onclick=safe(async()=>{
  smartSync.stop();
  await api('/logout',{method:'POST'});
+ // Drawings kept on this computer belong to the signed-in member.
+ await import('./pdf-cache.mjs').then(cache=>cache.clearPDFCache()).catch(()=>{});
  for(const kind of ['sessionStorage','localStorage']){
   try{
    const storage=window[kind];
@@ -1296,7 +1302,7 @@ function delayPreparation(signal,ms=3000){
   const timer=setTimeout(()=>{
    signal.removeEventListener('abort',abort);
    resolve();
-  },3000);
+  },ms);
   signal.addEventListener('abort',abort,{once:true});
  });
 }
@@ -1316,23 +1322,32 @@ async function preparationRequest(path,signal,method){
   }
  }
 }
-async function waitForPreparedRevision(id,initial,signal,progress=()=>{}){
+// Sheet overviews are rendered once, on the computer of the first member who
+// opens a new revision (normally the uploader, during the upload itself), and
+// shared with everyone through storage. No server-side renderer is involved.
+async function waitForPreparedRevision(id,initial,file,signal,progress=()=>{}){
  const path='/revisions/'+id;
- let stored=initial;
- while(!signal.aborted){
-  stored??=await preparationRequest(path+'/manifest',signal);
-  const total=stored.total_pages,count=stored.prepared_pages?.length??0;
-  if(stored.preparation_state==='ready'&&count===total&&total>0)return stored;
-  progress(total,count);
-  if(stored.preparation_state==='partial')await preparationRequest(path+'/prepare',signal,'POST');
-  stored=null;
-  await delayPreparation(signal);
- }
- signal.throwIfAborted();
+ const stored=initial??await preparationRequest(path+'/manifest',signal);
+ const total=stored.total_pages,count=stored.prepared_pages?.length??0;
+ if(total>0&&count>=total)return stored;
+ progress(total,count);
+ const [pdf,{publishSheets}]=await Promise.all([pdfRenderer(),import('./sheet-publish.mjs')]);
+ await publishSheets({pdf,api,revision:id,stored,file,signal,progress:(ready,all)=>progress(all,ready),
+  refresh:()=>preparationRequest(path+'/manifest',signal)});
+ return preparationRequest(path+'/manifest',signal);
+}
+// Comparison views read a second revision while another one is open. They
+// never prepare it: the renderer keeps exactly one active PDF.
+async function preparedRevision(id,signal,progress=()=>{}){
+ const stored=await preparationRequest('/revisions/'+id+'/manifest',signal);
+ const total=stored.total_pages,count=stored.prepared_pages?.length??0;
+ progress(total,count);
+ if(total>0&&count>=total)return stored;
+ throw Error('This PDF version is not prepared yet. Open it once to prepare its sheets.');
 }
 async function loadReadyDrawing(id,preferredPage,initial,file,signal){
- const stored=await waitForPreparedRevision(id,initial,signal,(total,count)=>{
-  showPreparation(count+' of '+total+' sheets ready',total,count);
+ const stored=await waitForPreparedRevision(id,initial,file,signal,(total,count)=>{
+  showPreparation('Preparing sheets on this computer: '+count+' of '+total+' ready',total,count);
  });
  const first=Number.isInteger(preferredPage)&&preferredPage>=1&&preferredPage<=stored.total_pages?preferredPage:1;
  showPreparation('Opening the prepared drawing…',stored.total_pages,stored.total_pages);
@@ -5016,8 +5031,46 @@ async function inspectBrowserPDF(file,signal,progress,{limits,pdf}){
 }
 async function sendBrowserPDF(file,query,signal,progress,tools){
  const pages=await inspectBrowserPDF(file,signal,progress,tools);
- const {limits,transport}=tools;
- return transport.uploadPDF({api,file,query,pages,actor:me.id,singleLimit:limits.singlePdfLimit,signal,progress});
+ return uploadAndPrepare({file,query,pages,signal,progress,tools});
+}
+// Render sheet overviews from the local file while the PDF uploads, then
+// publish them as soon as the revision exists. Opening the drawing afterwards
+// needs no preparation. A preparation failure never fails the upload: the
+// first member to open the drawing prepares any missing sheet.
+async function uploadAndPrepare({file,query,pages,signal,progress,tools}){
+ const {pdf,transport}=tools;
+ const {publishSheets}=await import('./sheet-publish.mjs');
+ const revision=Promise.withResolvers();
+ revision.promise.catch(()=>{});
+ const preparing=new AbortController();
+ const stopPreparing=()=>preparing.abort(signal.reason);
+ signal?.addEventListener('abort',stopPreparing,{once:true});
+ let uploadText='',sheetText='';
+ const show=()=>progress([uploadText,sheetText].filter(Boolean).join(' · '));
+ const prepared=publishSheets({pdf,api,revision:revision.promise,file,signal:preparing.signal,
+  stored:{bytes:file.size,total_pages:pages},
+  progress:(ready,total)=>{sheetText=ready+' of '+total+' sheets prepared';show();}});
+ prepared.catch(()=>{});
+ try{
+  let uploaded;
+  try{
+   uploaded=await transport.uploadPDF({api,file,query,pages,actor:me.id,signal,
+    progress:value=>{uploadText=value;show();}});
+  }catch(error){
+   preparing.abort(error);
+   revision.reject(error);
+   throw error;
+  }
+  revision.resolve(uploaded.revision);
+  uploadText='Uploaded';
+  show();
+  try{await prepared;}
+  catch(error){
+   signal?.throwIfAborted();
+   progress('Uploaded. Sheets will be prepared when the drawing opens.');
+  }
+  return uploaded;
+ }finally{signal?.removeEventListener('abort',stopPreparing);}
 }
 function updateBatchProgress(detail=''){
  const count=batchEntries.filter(entry=>entry.uploaded).length;
@@ -5071,10 +5124,9 @@ async function runBatch(){
        query.set('entry',id);
        entry.query=query;
       }
-      await transport.uploadPDF({api,file:entry.file,query:entry.query,pages:entry.pages,actor:me.id,
-       singleLimit:tools.limits.singlePdfLimit,signal,progress});
+      await uploadAndPrepare({file:entry.file,query:entry.query,pages:entry.pages,signal,progress,tools});
       entry.uploaded=true;
-      progress('Uploaded');
+      if(!entry.state.textContent.startsWith('Uploaded. '))progress('Uploaded and prepared');
       delay=1200;
      }catch(error){
       signal.throwIfAborted();
@@ -5973,7 +6025,7 @@ const splitView=createSplitView({
   documents:docs.map(d=>[d.id,[me.projectNames?.[d.erp_project],folders.find(f=>f.id===d.folder_id)?.title,d.title].filter(Boolean).join(' / ')])
  }),
  list:(id,signal)=>api('/documents/'+id+'/revisions',{signal:timePreparation(signal,15000)}),
- read:(id,signal,progress)=>browserPDF?waitForPreparedRevision(id,null,signal,progress):
+ read:(id,signal,progress)=>browserPDF?preparedRevision(id,signal,progress):
   api('/revisions/'+id+'/manifest',{signal:timePreparation(signal,15000)}),
  load:(image,id,n,signal)=>loadPreparedImage(image,browserPDF?preparedUrl(id,n,'fit'):previewUrl(id,n,1200),timePreparation(signal,20000)),
  detail:browserPDF?async(image,id,n,stored,signal,report)=>{
@@ -6041,7 +6093,7 @@ async function openChatReview(saved,resume){
    }
    const url=browserPDF?preparedUrl(source.id,n,'fit'):previewUrl(source.id,n,1200);
    const response=await fetch(url,{signal:timePreparation(signal,30000),priority:'low',mode:'same-origin'});
-   if(!response.ok||!response.headers.get('content-type')?.startsWith('image/png')){
+   if(!response.ok||!/^image\/(png|webp)/.test(response.headers.get('content-type')??'')){
     void response.body?.cancel();
     throw Error('Sheet '+n+' is unavailable. Check access and try again.');
    }
@@ -6133,7 +6185,7 @@ async function openChatReview(saved,resume){
 }
 
 const revisionCheck=createRevisionCheck({$,state:()=>({revisions,issues}),showIssue:openIssue,notify,
- manifest:(id,signal)=>browserPDF?waitForPreparedRevision(id,null,timePreparation(signal,120000)):
+ manifest:(id,signal)=>browserPDF?preparedRevision(id,timePreparation(signal,120000)):
   api('/revisions/'+id+'/manifest',{signal:timePreparation(signal,15000)}),
  load:(image,id,n,signal)=>loadPreparedImage(image,browserPDF?preparedUrl(id,n,'fit'):previewUrl(id,n,1200),timePreparation(signal,20000))
 });
@@ -6149,7 +6201,7 @@ async function refreshComparison(){
  if(!Number.isInteger(number)||number<1){message.textContent='Choose a valid sheet';return;}
  message.textContent=browserPDF?'Waiting for both PDFs to be ready…':'Loading sheet previews…';
  try{
-  const manifests=await Promise.all(ids.map(id=>browserPDF?waitForPreparedRevision(id,null,signal):api('/revisions/'+id+'/manifest',{signal})));
+  const manifests=await Promise.all(ids.map(id=>browserPDF?preparedRevision(id,signal):api('/revisions/'+id+'/manifest',{signal})));
   signal.throwIfAborted();
   if(!manifests.every(m=>browserPDF?number<=m.total_pages:m.pages.some(p=>p.page===number))){
    throw Error('Sheet does not exist in both revisions');

@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import worker from './worker.mjs';
 import { digest } from './http.mjs';
 import { deliverNotice, retryNotices } from './erp-notices.mjs';
-import { prepareDueRevision } from './prepared-pages.mjs';
 import { erpTasks, uploadInput, uploadStatements } from './review.mjs';
 
 function fixture() {
@@ -143,7 +142,7 @@ test('a committed ERP assignment queues a durable notice and deduplicates retrie
   } finally { sqlite.close(); }
 });
 
-test('prepared PDFs publish once per page and retain ERP authorization', async t => {
+test('browser-prepared sheets publish once per page and retain ERP authorization', async t => {
   const { sqlite, env, request, signInEngineer, removeProject } = fixture();
   t.after(() => sqlite.close());
   const headers = await signInEngineer();
@@ -157,131 +156,82 @@ test('prepared PDFs publish once per page and retain ERP authorization', async t
   env.FILES.put = async (key, data) => files.set(key, data);
   env.FILES.get = async key => files.has(key) ? { size: files.get(key).length, body: files.get(key) } : null;
   env.FILES.head = async key => files.has(key) ? { size: files.get(key).length } : null;
-  const seen = [];
-  let allowSecond = false;
   function mockPNG(width, height) {
     const png = new Uint8Array(33);
     const header = new DataView(png.buffer);
     [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, width, height].forEach((n, i) => header.setUint32(i * 4, n));
     return png;
   }
-  const render = async ({ page }) => {
-    seen.push(page);
-    if (page === 2 && !allowSecond) return new Response(null, { status: 422 });
+  const prefix = `/api/revisions/${revision}`;
+  const upload = (page, geometry, fitSize = [1600, 800], extra = {}) => {
     const data = new Uint8Array(70);
     new DataView(data.buffer).setUint32(0, 33);
-    data.set(mockPNG(1600, 800), 4);
+    data.set(mockPNG(...fitSize), 4);
     data.set(mockPNG(192, 96), 37);
-    const geometry = page === 1 ? '[800,400,2,{"number":"A-101","title":"Floor plan"}]' : '[800,400,2]';
-    return new Response(data, { headers: { 'X-Review-Geometry': geometry } });
+    return request(`${prefix}/prepared/${page}`, { method: 'PUT', body: data,
+      headers: { ...headers, 'X-MGL-Review': '1', 'X-Review-Geometry': geometry, ...extra } });
   };
-  await Promise.all([prepareDueRevision(env, render, revision), prepareDueRevision(env, render, revision)]);
-  assert.deepEqual(seen, [1, 2, 3]);
+  const mongolian = JSON.stringify([800, 400, 2, { number: 'A-102', title: 'Давхрын байгуулалт' }])
+    .replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  assert.equal((await upload(1, '[800,400,2,{"number":"A-101","title":"Floor plan"}]')).status, 200);
+  // Dimensions must match the declared geometry exactly.
+  assert.equal((await upload(2, '[800,400,2,null]', [1500, 800])).status, 422);
+  assert.equal((await upload(2, 'not json')).status, 422);
+  assert.equal((await upload(4, '[800,400,2,null]')).status, 404);
+  // The request-protection header is required for every write.
+  assert.equal((await upload(3, '[800,400,2,null]', undefined, { 'X-MGL-Review': '0' })).status, 403);
+  const third = await (await upload(3, '[800,400,2,null]')).json();
+  assert.deepEqual(third, { page: 3, prepared: 2, total: 3 });
   assert.equal(files.size, 4);
-  assert.equal(sqlite.prepare('SELECT state FROM review_preview_jobs').get().state, 'queued');
-  const prefix = `/api/revisions/${revision}`;
-  const url = `${prefix}/prepared/1/fit.png`;
-  const workspace = await (await request(`/api/documents/${drawing}/workspace`, { headers })).json();
+  let workspace = await (await request(`/api/documents/${drawing}/workspace`, { headers })).json();
   assert.equal(workspace.manifest.preparation_state, 'queued');
+  assert.equal(workspace.manifest.preparation_bytes, 132);
   assert.deepEqual(workspace.manifest.prepared_pages, [[1, 800, 400, 2], [3, 800, 400, 2]]);
-  assert.deepEqual(workspace.manifest.sheet_names, {1:{number:'A-101', title:'Floor plan'}});
+  assert.deepEqual(workspace.manifest.sheet_names, { 1: { number: 'A-101', title: 'Floor plan' } });
+  const url = `${prefix}/prepared/1/fit.png`;
   const asset = await request(url, { headers });
   assert.equal(asset.status, 200);
-  assert.equal(asset.headers.get('cache-control'), 'private, no-store');
+  assert.equal(asset.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal(asset.headers.get('x-review-private-immutable'), null);
   assert.equal((await request(url, { headers, method: 'HEAD' })).status, 200);
   assert.equal((await request(`${prefix}/prepared/2/fit.png`, { headers })).status, 404);
   assert.equal((await request(url)).status, 401);
-  env.NATIVE_RENDER = { fetch: async () => new Response(null, { status: 202 }) };
-  const retry = { method: 'POST', headers: { ...headers, 'X-MGL-Review': '1' } };
-  sqlite.exec("UPDATE review_preview_jobs SET state='partial' WHERE state='queued'");
-  assert.equal((await request(`${prefix}/prepare`, retry)).status, 202);
-  assert.equal((await (await request(`${prefix}/manifest`, { headers })).json()).preparation_state, 'queued');
-  seen.length = 0;
-  allowSecond = true;
-  await prepareDueRevision(env, render, revision);
-  assert.deepEqual(seen, [2]);
+  assert.equal((await upload(2, mongolian)).status, 200);
+  // A second browser preparing the same sheet changes nothing.
+  assert.deepEqual(await (await upload(2, '[800,400,2,null]')).json(), { page: 2, prepared: 3, total: 3 });
+  assert.equal(files.size, 6);
   const manifest = await (await request(`${prefix}/manifest`, { headers })).json();
   assert.equal(manifest.preparation_state, 'ready');
-  assert.deepEqual(manifest.prepared_pages.map(([page]) => page), [1, 2, 3]);
-  const named = [];
-  const namesOnly = async job => {
-    assert.equal(job.namesOnly,true);
-    named.push(job.page);
-    if (named.length===1) return new Response(null,{status:503});
-    return Response.json(job.page === 2 ? {number:'A-102',title:'Давхрын байгуулалт'} : null);
-  };
-  await prepareDueRevision(env,namesOnly);
-  await prepareDueRevision(env,namesOnly);
-  assert.deepEqual(named,[2,2,3]);
-  assert.equal(files.size,6);
-  const updated = await (await request(`${prefix}/manifest`, { headers })).json();
-  assert.deepEqual(updated.sheet_names,{1:{number:'A-101',title:'Floor plan'},2:{number:'A-102',title:'Давхрын байгуулалт'}});
+  assert.equal(manifest.preparation_bytes, 198);
+  assert.deepEqual(manifest.sheet_names, { 1: { number: 'A-101', title: 'Floor plan' }, 2: { number: 'A-102', title: 'Давхрын байгуулалт' } });
   removeProject();
-  assert.equal((await request(`${prefix}/manifest`, { headers })).status,404);
+  assert.equal((await request(`${prefix}/manifest`, { headers })).status, 404);
   assert.equal((await request(url, { headers })).status, 404);
-  assert.equal((await request(`${prefix}/prepare`, retry)).status, 404);
+  assert.equal((await upload(1, '[800,400,2,null]')).status, 404);
 });
 
-test('scheduled retries recover a 92-sheet legacy job after repeated failures without rerendering ready sheets', async t => {
-  const { sqlite, env } = fixture();
+test('browser-prepared sheets respect the per-revision preview storage limit', async t => {
+  const { sqlite, env, request, signInEngineer } = fixture();
   t.after(() => sqlite.close());
-  const revision = 'f'.repeat(32), doc = 'e'.repeat(32);
-  sqlite.exec(`INSERT INTO documents VALUES('${doc}','Large drawing','reviewer');
+  const headers = await signInEngineer();
+  const revision = 'f'.repeat(32), drawing = 'e'.repeat(32);
+  sqlite.exec(`INSERT INTO documents VALUES('${drawing}','Large drawing','reviewer');
+    INSERT INTO document_projects VALUES('${drawing}','mgl:9');
+    INSERT INTO members VALUES('${drawing}','mgl:6');
     INSERT INTO assets VALUES('revisions/${revision}/original.pdf','reviewer',100,1,'2026-12-09');
-    INSERT INTO revisions VALUES('${revision}','${doc}','reviewer','revisions/${revision}/original.pdf','hash',92,'2026-12-09');
-    WITH RECURSIVE pages(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM pages WHERE n<92)
-    INSERT INTO review_prepared_pages(revision,page,width,height,scale) SELECT '${revision}',n,800,400,2 FROM pages WHERE n NOT IN (36,50,87,88,89,91);
-    UPDATE review_preview_jobs SET state='partial',next_page=93,stored_bytes=266469376;`);
-  const seen = [], files = new Map();
-  let failure = 6;
-  env.FILES.put = async (key, data) => {
-    if (key.endsWith('/50/thumb.png') && failure > 0) throw Error('Synthetic storage outage');
-    files.set(key, data);
-  };
-  const render = async ({ page, pageBudget, reduced, namesOnly }) => {
-    if (namesOnly) return Response.json(null);
-    seen.push({ page, pageBudget, reduced });
-    if (page === 36 && failure-- > 0) {
-      if (failure === 4) throw Error('Synthetic timeout');
-      return new Response(null, { status: failure % 2 ? 422 : 503 });
-    }
-    const data = new Uint8Array(70);
-    const header = new DataView(data.buffer);
-    header.setUint32(0, 33);
-    for (const [offset, width, height] of [[4,1600,800], [37,192,96]]) {
-      [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, width, height].forEach((n, i) => header.setUint32(offset + i * 4, n));
-    }
-    return new Response(data, { headers: { 'X-Review-Geometry': '[800,400,2]' } });
-  };
-  const job = () => sqlite.prepare('SELECT state,available_at,lease_until,stored_bytes FROM review_preview_jobs').get();
-  const count = () => sqlite.prepare('SELECT COUNT(*) AS n FROM review_prepared_pages').get().n;
-  await prepareDueRevision(env, render);
-  assert.equal(count(), 90);
-  assert.equal(job().state, 'queued');
-  assert.equal(job().lease_until, 0);
-  assert.equal(seen[0].pageBudget, 320 * 1024);
-  const afterFirst = seen.length;
-  for (let run = 0; run < 8 && failure > 0; run++) {
-    await prepareDueRevision(env, render);
-    if (job().available_at > Date.now()) {
-      const before = seen.length;
-      await prepareDueRevision(env, render);
-      assert.equal(seen.length, before);
-      // Move the scheduled time forward without sending an HTTP retry.
-      sqlite.exec('UPDATE review_preview_jobs SET available_at=0');
-    }
-    assert.equal(job().state, 'queued');
+    INSERT INTO revisions VALUES('${revision}','${drawing}','reviewer','revisions/${revision}/original.pdf','hash',2,'2026-12-09');
+    UPDATE review_preview_jobs SET stored_bytes=${256 * 1024 ** 2 - 50};`);
+  env.FILES.put = async () => assert.fail('No storage write above the limit');
+  const data = new Uint8Array(70);
+  const view = new DataView(data.buffer);
+  view.setUint32(0, 33);
+  for (const [offset, width, height] of [[4, 1600, 800], [37, 192, 96]]) {
+    [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, width, height].forEach((n, i) => view.setUint32(offset + i * 4, n));
   }
-  assert.equal(failure, 0);
-  await prepareDueRevision(env, render);
-  await prepareDueRevision(env, render);
-  assert.equal(count(), 92);
-  assert.equal(job().state, 'ready');
-  assert.equal(job().stored_bytes, 266469376 + 6 * 66);
-  assert.equal(files.size, 12);
-  assert.deepEqual(seen.slice(0, afterFirst).map(({ page }) => page), [36,50,87,88,89,91]);
-  assert(seen.slice(afterFirst).every(({ page }) => page === 36 || page === 50));
-  assert(seen.some(({ page, reduced }) => page === 36 && reduced));
+  const response = await request(`/api/revisions/${revision}/prepared/1`, { method: 'PUT', body: data,
+    headers: { ...headers, 'X-MGL-Review': '1', 'X-Review-Geometry': '[800,400,2,null]' } });
+  assert.equal(response.status, 413);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM review_prepared_pages').get().n, 0);
 });
 test('ERP mode rejects pilot login, binds the handoff to the browser, and applies live project access', async () => {
   const { sqlite, request, setChallenge, removeProject } = fixture();
@@ -417,8 +367,8 @@ test('folder creation, listing and markups preserve ERP scope and drawing member
   assert.deepEqual((await (await markups(employee,shared)).json()).map(item => item.id), [correction]);
   assert.equal((await markups(employee,privateDoc)).status, 404);
   assert.deepEqual((await (await markups(reviewer,privateDoc)).json()).map(item => item.id), [privateCorrection]);
-  const upload = (headers, project) => request(`/api/upload?title=Roof&project=${project}&folder=${folder}&entry=${'8'.repeat(32)}`,
-    { method:'POST', headers:{ ...headers,'Content-Length':'101','X-MGL-PDF-Pages':'1' }, body:'%PDF-' });
+  const upload = (headers, project) => request(`/api/pdf-uploads?title=Roof&project=${project}&folder=${folder}&entry=${'8'.repeat(32)}`,
+    { method:'POST', headers, body:JSON.stringify({ id:'8'.repeat(32), bytes:101, pages:1, fileKey:'9'.repeat(64) }) });
   assert.equal((await upload(reviewer,'mgl:17')).status, 400);
   assert.equal((await upload(employee,'mgl:9')).status, 404);
   const remove = (group,id,headers,version) => request('/api/'+group+'/'+id,{
@@ -640,7 +590,8 @@ test('embedded ERP connection is bound to one project and only permits catalog a
   assert.equal((await folder('mgl:9')).status, 200);
   assert.equal((await request('/api/folders/'+'c'.repeat(32),{method:'PATCH',headers,
     body:JSON.stringify({title:'Rename',version:0})})).status,403);
-  const upload = (query,extra={}) => request('/api/upload?' + query, { method:'POST', headers:{ ...headers,...extra } });
+  const upload = query => request('/api/pdf-uploads?' + query, { method:'POST', headers,
+    body:JSON.stringify({ id:'8'.repeat(32), bytes:101, pages:1, fileKey:'9'.repeat(64) }) });
   assert.equal((await upload('doc=allow')).status, 403);
   assert.equal((await upload('title=Sheet&project=mgl:19')).status, 403);
   removeProject();
@@ -1427,4 +1378,109 @@ test('only the markup author can delete it, with audit, live removal and notific
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM revisions').get().n,1);
   assert.equal(sqlite.prepare("SELECT json_extract(body,'$.kind') AS kind FROM issue_events ORDER BY version DESC LIMIT 1").get().kind,'markup_deleted');
   assert.throws(()=>sqlite.prepare("INSERT INTO comments VALUES('race',?,'mgl:6','late','2026-12-11')").run(issue.id),/Markup deleted/);
+});
+
+test('every PDF size uses multipart parts that stream into R2 without Worker hashing', async t => {
+  const { sqlite, env, request, signInAdmin } = fixture();
+  t.after(() => sqlite.close());
+  // Workers runtime stream that enforces the declared body length.
+  globalThis.FixedLengthStream ??= class extends TransformStream {
+    constructor(length) {
+      let seen = 0;
+      super({ transform(chunk, controller) { seen += chunk.length; controller.enqueue(chunk); },
+        flush() { if (seen !== length) throw Error('Length mismatch'); } });
+    }
+  };
+  const headers = { 'X-MGL-Review': '1', 'Content-Type': 'application/json', ...await signInAdmin() };
+  const objects = new Map(), parts = new Map();
+  env.FILES.createMultipartUpload = async (key, options) => ({ uploadId: 'r2-' + key, key, options });
+  env.FILES.resumeMultipartUpload = key => ({
+    async uploadPart(number, body) {
+      const data = new Uint8Array(await new Response(body).arrayBuffer());
+      parts.set(number, data);
+      return { partNumber: number, etag: 'etag-' + number + '-' + data.length };
+    },
+    async complete(list) {
+      const data = Buffer.concat(list.map(({ partNumber }) => parts.get(partNumber)));
+      const object = { size: data.length, etag: 'multipart-etag', customMetadata: { upload: 'a'.repeat(32) } };
+      objects.set(key, object);
+      return object;
+    },
+    async abort() {}
+  });
+  env.FILES.head = async key => objects.get(key) ?? null;
+  const pdf = Buffer.from('%PDF-1.7\n' + 'x'.repeat(300));
+  const start = await request('/api/pdf-uploads?title=Small%20plan&project=mgl:9&share=project', { method: 'POST', headers,
+    body: JSON.stringify({ id: 'a'.repeat(32), bytes: pdf.length, pages: 1, fileKey: 'b'.repeat(64) }) });
+  assert.equal(start.status, 200, await start.clone().text());
+  assert.deepEqual(await start.json(), { id: 'a'.repeat(32), partSize: 8 * 1024 ** 2, uploadedParts: [] });
+  const put = (body, length = body.length) => request(`/api/pdf-uploads/${'a'.repeat(32)}/parts/1`, { method: 'PUT',
+    headers: { ...headers, 'Content-Type': 'application/pdf', 'Content-Length': String(length) }, body });
+  assert.equal((await put(Buffer.from('not a pdf'.padEnd(pdf.length)))).status, 400);
+  assert.equal((await put(pdf.subarray(0, 10), 10)).status, 400);
+  assert.equal((await put(pdf)).status, 200);
+  const complete = await request(`/api/pdf-uploads/${'a'.repeat(32)}/complete`, { method: 'POST', headers });
+  assert.equal(complete.status, 200, await complete.clone().text());
+  const { document, revision, pages } = await complete.json();
+  assert.equal(pages, 1);
+  const stored = sqlite.prepare('SELECT r.doc,r.sha256,u.content_etag,j.state FROM revisions r JOIN pdf_uploads u ON u.revision_id=r.id JOIN review_preview_jobs j ON j.revision=r.id WHERE r.id=?').get(revision);
+  assert.deepEqual({ ...stored }, { doc: document, sha256: '', content_etag: 'multipart-etag', state: 'queued' });
+  assert.equal((await request('/api/upload?title=Old', { method: 'POST', headers, body: pdf })).status, 404);
+  assert.deepEqual(Object.keys(await (await request('/api/auth/config')).json()), ['mode', 'pdfLimit', 'pdfPartSize', 'attachmentLimit']);
+});
+
+test('prepared sheets accept lossless WebP, serve it from the same URL and reject lossy or mixed images', async t => {
+  const { sqlite, env, request, signInEngineer } = fixture();
+  t.after(() => sqlite.close());
+  const headers = await signInEngineer();
+  const revision = 'b'.repeat(32), drawing = 'c'.repeat(32);
+  sqlite.exec(`INSERT INTO documents VALUES('${drawing}','WebP plan','reviewer');
+    INSERT INTO document_projects VALUES('${drawing}','mgl:9');
+    INSERT INTO members VALUES('${drawing}','mgl:6');
+    INSERT INTO assets VALUES('revisions/${revision}/original.pdf','reviewer',100,1,'2026-12-21');
+    INSERT INTO revisions VALUES('${revision}','${drawing}','reviewer','revisions/${revision}/original.pdf','hash',2,'2026-12-21');`);
+  const files = new Map();
+  env.FILES.put = async (key, data, options) => files.set(key, { data, type: options?.httpMetadata?.contentType });
+  env.FILES.get = async key => files.has(key) ? { size: files.get(key).data.length, body: files.get(key).data } : null;
+  env.FILES.head = async key => files.has(key) ? { size: files.get(key).data.length } : null;
+  const webp = (width, height, chunk = 'VP8L') => {
+    const image = new Uint8Array(40);
+    const view = new DataView(image.buffer);
+    image.set(new TextEncoder().encode('RIFF'), 0);
+    view.setUint32(4, image.length - 8, true);
+    image.set(new TextEncoder().encode('WEBP' + chunk), 8);
+    view.setUint32(16, image.length - 20, true);
+    image[20] = 0x2f;
+    view.setUint32(21, (width - 1) | ((height - 1) << 14), true);
+    return image;
+  };
+  const png = (width, height) => {
+    const image = new Uint8Array(33);
+    const view = new DataView(image.buffer);
+    [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, width, height].forEach((n, i) => view.setUint32(i * 4, n));
+    return image;
+  };
+  const upload = (page, fit, thumb) => {
+    const body = new Uint8Array(4 + fit.length + thumb.length);
+    new DataView(body.buffer).setUint32(0, fit.length);
+    body.set(fit, 4);
+    body.set(thumb, 4 + fit.length);
+    return request(`/api/revisions/${revision}/prepared/${page}`, { method: 'PUT', body,
+      headers: { ...headers, 'X-MGL-Review': '1', 'X-Review-Geometry': '[800,400,2,null]' } });
+  };
+  assert.equal((await upload(1, webp(1600, 800, 'VP8 '), webp(192, 96, 'VP8 '))).status, 422);
+  assert.equal((await upload(1, webp(1600, 800), png(192, 96))).status, 422);
+  assert.equal((await upload(1, webp(1600, 799), webp(192, 96))).status, 422);
+  assert.equal((await upload(1, webp(1600, 800), webp(192, 96))).status, 200);
+  assert.equal((await upload(2, png(1600, 800), png(192, 96))).status, 200);
+  assert.deepEqual([...files].map(([key, { type }]) => [key.split('/').slice(-2).join('/'), type]), [
+    ['1/fit.webp', 'image/webp'], ['1/thumb.webp', 'image/webp'], ['2/fit.png', 'image/png'], ['2/thumb.png', 'image/png']]);
+  for (const [page, type] of [[1, 'image/webp'], [2, 'image/png']]) {
+    for (const kind of ['fit', 'thumb']) {
+      const response = await request(`/api/revisions/${revision}/prepared/${page}/${kind}.png`, { headers });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), type);
+    }
+  }
+  assert.equal(sqlite.prepare('SELECT state FROM review_preview_jobs').get().state, 'ready');
 });

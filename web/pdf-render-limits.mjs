@@ -114,6 +114,11 @@ export class SoftwareCanvasFactory {
     entry.canvas.height = height;
   }
 
+  // PDF.js 6.5+ asks the factory for the opaque page context it paints into.
+  getNoAlphaContext(canvas) {
+    return canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  }
+
   destroy(entry) {
     this.#allocated -= this.#sizes.get(entry) ?? 0;
     this.#sizes.delete(entry);

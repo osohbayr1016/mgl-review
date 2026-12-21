@@ -119,8 +119,11 @@ try {
         thumbnail: [thumb.naturalWidth, thumb.naturalHeight], local: sample(local, 20, 300) };
     }, { bytes: pdf.length, candidate: variant > 0 });
     if (variant === 0) {
-      assert.match(result.error, /drawing complexity limit/);
-      assert.equal(workers.filter(path => path.includes('/pdfium/')).length, 0);
+      // Bundles before PDFium stop at the PDF.js limit; later baselines render.
+      if (result.error) {
+        assert.match(result.error, /drawing complexity limit/);
+        assert.equal(workers.filter(path => path.includes('/pdfium/')).length, 0);
+      }
     } else {
       assert.equal(result.error, undefined, result.error);
       assert.deepEqual(result.geometry, [800, 1200]);

@@ -6,8 +6,7 @@
     "production": {
       "vars": { "PRODUCTION_HOST": "mgl-review.pages.dev", "AUTH_MODE": "erp" },
       "services": [
-        { "binding": "ERP_AUTH", "service": "mgl-progress-api", "entrypoint": "ReviewAuth" },
-        { "binding": "NATIVE_RENDER", "service": "mgl-review-native-render" }
+        { "binding": "ERP_AUTH", "service": "mgl-progress-api", "entrypoint": "ReviewAuth" }
       ],
       "durable_objects": { "bindings": [{ "name": "REVIEW_ROOMS", "class_name": "ReviewRoom", "script_name": "mgl-review-team" }] },
       "d1_databases": [{

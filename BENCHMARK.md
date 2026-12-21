@@ -787,3 +787,68 @@ Two local browser sessions exercised follow, assignment, mentions, reactions, co
 - Edge `node cloud/task-markups-smoke.mjs PATH_TO_DIST` verified a non-owner creator withdrawing one of seven marks, cancellation, scope-specific confirmation, stale selection conflicts, keyboard and canvas targeting, a retained task after reload, recipient visibility and separate whole-task removal. At 390 px, removing the second mark on sheet 4 left the other sheets intact. Cloud and FastAPI tests exercised version checks, permissions and promotion of the next mark.
 - Passed the FastAPI browser flow, 35-tool, layer, navigation, approval and Miniflare two-user checks. The local work conversation smoke initially searched for a standalone number in the sheet field. Updating the assertion to the displayed Sheet 2 label allowed the two-user test to complete through screenshots, approval and live withdrawal.
 - Pages `0b392e4d` initially returned a different workspace.js hash. The repeat matched all 18 public samples. `node cloud/erp-smoke.mjs` passed 15 groups. The task and approval queue browser tests passed with `--live`. They used published viewer files and a local packaged Worker. No production task or employee data was modified. No physical phone was tested.
+
+## Free-tier browser rendering — 2026-12-21
+
+Workstation: Windows 11, 20 logical processors, 32 GB RAM, Microsoft Edge via Playwright 1.66.1. All data is synthetic; no client drawing was used. The Worker ran in-process (`browser-prepare-smoke.mjs`, `zoom-scroll-bench.mjs`) or in Miniflare 5 workerd (`pdf-versions-smoke.mjs`). Simulated latency is applied per original-PDF read and is not a WAN measurement.
+
+**Browser-side preparation.** `MGL_PREPARE_BENCH=20,30000 node cloud/browser-prepare-smoke.mjs`: 23 sheets (20 A1 sheets with 30,000 vector lines each plus 3 title-block sheets), 6.7 MiB PDF.
+
+| Step | Result |
+|---|---:|
+| Prepare 23 sheets (2048 px overview, thumbnail and name) and open | 8,260 ms (359 ms per sheet) |
+| Sharp detail tiles after 8 zoom steps | 105 ms |
+| Reload, zoom 8 steps and change sheet from the local copy | 257 ms, 0 original reads |
+
+**Zoomed navigation A/B.** `node cloud/zoom-scroll-bench.mjs .wrangler/remove-marks-1218/pages/dist cloud/dist SHEETS 30000 LATENCY`. The baseline is the live Pages bundle before this change; the candidate is this build. Both start from identical prepared sheets. Each run opens the drawing, zooms 4 steps and visits every sheet until its first detail tile is painted. "Warm" reloads the same tab.
+
+| Sheets / latency | Build | Cold total | Warm total | Median per sheet | Original requests cold / warm |
+|---|---|---:|---:|---:|---:|
+| 12 / 40 ms | baseline | 3,829 ms | 3,661 ms | 296 ms | 20 / 20 |
+| 12 / 40 ms | candidate | 2,975 ms | 2,821 ms | 229 ms | 4 / 0 |
+| 24 / 120 ms | baseline | 10,244 ms | 10,190 ms | 366 ms | 39 / 39 |
+| 24 / 120 ms | candidate | 6,035 ms | 5,637 ms | 233 ms | 4 / 0 |
+
+On the candidate, the cold visit's 4 requests include the one-time full download. After that the member reads nothing from the server. The benefit grows with latency and sheet count. Single runs, no p95: treat these as indicative.
+
+**Not measured:** real Revit PDFs over 100 MiB, real office WAN latency, low-memory laptops and phones, GPU or compositor memory. `cloud/pdf-complexity-smoke.mjs` still renders a 125,001-operation sheet through PDFium WASM, with first-visible time 1,036 ms against the baseline's 1,016 ms.
+
+## Free-plan uploads and faster preparation — 2026-12-21
+
+Same workstation (20 logical processors, 32 GB RAM, Edge via Playwright 1.66.1). Data is synthetic. Single runs; treat as indicative.
+
+**Overview renderer** (2048 px overview of a heavy A1 sheet with 20,000 vector lines, scratch probe):
+
+| Renderer | Time per sheet |
+|---|---:|
+| PDF.js, one at a time (includes PNG encoding) | 207 ms |
+| PDFium WASM, one worker (render only) | 87 ms |
+| PDFium WASM, four workers in parallel | 26 ms effective |
+
+**Overview encoding.** Edge encodes WebP losslessly at quality 1 (0 differing bytes after decoding).
+
+| Sample | PNG | Lossless WebP |
+|---|---:|---:|
+| Canvas probe, dense lines | 2,653 KB | 312 KB |
+| Canvas probe, drawing with text and colours | 1,945 KB | 616 KB |
+| PDFium-rendered heavy A1 sheets (same pixels) | 2,422 KB | 1,232 KB |
+
+**Browser preparation.** `MGL_PREPARE_BENCH=20,30000 node cloud/browser-prepare-smoke.mjs`, 23 sheets, 6.7 MiB PDF:
+
+| Version | Total | Per sheet |
+|---|---:|---:|
+| Before (PDF.js, serial) | 8,260 ms | 359 ms |
+| PDFium pool, PNG | 3,007 ms | 131 ms |
+| PDFium pool, lossless WebP | 3,676 ms | 160 ms |
+
+**Upload to open drawing A/B.** `node cloud/upload-bench.mjs .wrangler/free-tier-1221/pages/dist cloud/dist 20 36 40`: 20 heavy A1 sheets, 40.5 MiB PDF, simulated 40 Mbit/s shared uplink with 60 ms per request. Timed from pressing Upload in the batch dialog until the drawing's first sheet is visible. The baseline is the previous live release, which uploads first and then prepares on opening.
+
+| Build | Upload dialog done | Drawing open |
+|---|---:|---:|
+| Baseline | 9,493 ms | 26,789 ms |
+| Overlapped upload and preparation, PDF.js + PNG | 18,974 ms | 19,277 ms |
+| Final: overlapped, PDFium pool and lossless WebP | 14,837 ms | 15,054 ms (−44%) |
+
+With fast preparation, the remaining time is mostly the uplink: the PDF plus the overview images.
+
+**Zoomed navigation** (`zoom-scroll-bench.mjs`, 24 sheets, 120 ms latency) is unchanged by this release: 5,849 ms cold and 5,694 ms warm, against 5,906 / 5,594 ms on the previous release and 10,321 / 10,254 ms on the original build.

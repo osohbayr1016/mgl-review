@@ -89,18 +89,20 @@ try {
   assert.match(viewer,/function confirmCatalogDeletion/);
   assert.match(viewer,/Open in Revit/);
   console.log('PASS owner deletion and Revit routes require authentication, viewer controls published');
-  if (process.env.MGL_NATIVE_RELEASE === '1') {
-    assert.match(rendererSource, /async function renderNative/);
-    assert.equal((await site.post(`/api/revisions/${'0'.repeat(32)}/raster`, { headers, data: {} })).status(), 401);
-    console.log('PASS native raster route requires a Review session');
-  }
+  // Free-tier release: sheets are prepared in the member's browser.
+  assert.match(rendererSource, /export function openPreparation/);
+  assert.match(await (await site.get('/static/sheet-publish.mjs')).text(), /export async function publishSheets/);
+  assert.doesNotMatch(rendererSource, /renderNative/);
+  assert.equal((await site.fetch(`/api/revisions/${'0'.repeat(32)}/prepared/1`, { method: 'PUT', headers,
+    data: Buffer.alloc(8) })).status(), 401);
+  assert.match(await (await site.get('/static/pdf-cache.mjs')).text(), /export async function clearPDFCache/);
+  console.log('PASS browser preparation route requires a Review session, local PDF cache published');
   if (process.env.MGL_PREPARED_RELEASE === '1') {
     const asset = `/api/revisions/${'0'.repeat(32)}/prepared/1/fit.png`;
     assert.equal((await site.get(asset)).status(), 401);
     assert.equal((await site.head(asset)).status(), 401);
     assert.match(await (await site.get('/static/workspace.js')).text(), /function showPreparedSheet/);
     if (process.env.MGL_PREPARATION_GATE_RELEASE === '1') {
-      assert.equal((await site.post(`/api/revisions/${'0'.repeat(32)}/prepare`, { headers })).status(), 401);
       assert.match(await (await site.get('/')).text(), /id="drawingPreparation"/);
       assert.match(await (await site.get('/static/workspace.js')).text(), /function waitForPreparedRevision/);
     }

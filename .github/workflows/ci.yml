@@ -3,6 +3,26 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  cloud:
+    # Production path: Cloudflare Pages Worker, viewer modules and the build.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: node --test ../tests/*.test.mjs
+      - run: node --input-type=module --check < ../web/workspace.js
+      # Fails if a PDF.js integration patch no longer applies.
+      - run: npm run build
+      - run: npm audit --omit=dev
   regression:
     runs-on: ubuntu-latest
     steps:

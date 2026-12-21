@@ -1,4 +1,4 @@
-import { openPDFBody, pdfLimit, pdfPartSize, reserveAsset, singlePdfLimit, streamToR2 } from './files.mjs';
+import { openPDFBody, pdfLimit, pdfPartSize, reserveAsset, streamToR2 } from './files.mjs';
 import { idPattern, newId, now, require, unixNow } from './http.mjs';
 import { permitUpload, requirePages, uploadInput, uploadStatements } from './review.mjs';
 import { publishedBatchUpload } from './upload-keys.mjs';
@@ -54,7 +54,7 @@ async function releaseExpired(db, bucket) {
 export async function startPDFUpload(db, bucket, actor, query, body) {
   const { id, bytes, pages, fileKey } = body;
   require(typeof id === 'string' && idPattern.test(id) && typeof fileKey === 'string' && /^[a-f0-9]{64}$/.test(fileKey), 400, 'Invalid upload identifier');
-  require(Number.isSafeInteger(bytes) && bytes > singlePdfLimit, 400, 'Use single upload for this PDF');
+  require(Number.isSafeInteger(bytes) && bytes > 0, 400, 'Invalid PDF length');
   require(bytes <= pdfLimit, 413, 'PDF exceeds the 2 GiB limit');
   requirePages(pages);
   const drawing = uploadInput(query);

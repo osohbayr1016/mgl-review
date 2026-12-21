@@ -87,7 +87,10 @@ try {
   await pixel(120,460,127,255,127);
   await p.getByLabel('Saved views').selectOption('reset');
   assert.equal(await p.locator('#tiles canvas').count(),0);
-  assert.deepEqual(hits,{full:0,range:1,fit:1});
+  // Rendering layers reads the PDF and starts its one-time local copy.
+  assert.equal(hits.range,1);
+  assert.equal(hits.fit,1);
+  assert(hits.full<=1);
   console.log('PASS rotated OCG color, alpha, hide, isolate, original fit retained',hits);
 
   await button(p,'Markups').click();

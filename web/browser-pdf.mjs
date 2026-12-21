@@ -1,6 +1,9 @@
 import { getDocument, PDFDataRangeTransport, PDFWorker, OPS } from './pdfjs/pdf.min.mjs';
 import { PDFRenderLimit, rasterCanvasBytes, SoftwareCanvasFactory } from './pdfjs/render-limits.mjs';
 import { nativeTree } from './layer-model.mjs';
+import { cachedPDF, downloadPDF, storePDF } from './pdf-cache.mjs';
+import { sheetName } from './sheet-names.mjs';
+import { imageFormat } from './image-format.mjs';
 
 const vendor = new URL('./pdfjs/', import.meta.url);
 const workerURL = new URL('pdf.worker.min.mjs', vendor);
@@ -15,6 +18,12 @@ const mib = 1024 ** 2;
 const inspectBudget = 32 * mib;
 const rangeBudget = 128 * mib;
 const refreshAt = 48 * mib;
+// With the PDF on this computer, keep one parsed document for many sheets.
+// Reopening only bounds the worker's memory, not network transfer.
+const localPageLimit = 32;
+const remotePageLimit = 8;
+// The worker keeps every byte it has read; bound that memory on any device.
+const localRefreshAt = 4 * refreshAt;
 const waiting = [];
 const pendingTiles = new Map();
 const retainedPages = new WeakMap();
@@ -165,18 +174,36 @@ function openRevision(id, stored, file, signal) {
       return remote(begin, end, signal);
     }
   } : remote;
-  return openRanges(stored.bytes, read, rangeBudget, stored.total_pages, signal, !local);
+  // Local reads cost nothing, so they are not limited by the network budget.
+  return openRanges(stored.bytes, read, local ? Infinity : rangeBudget, stored.total_pages, signal, !local);
+}
+
+function useLocalCopy(session, file) {
+  if (!file || active !== session || session.file?.size === file.size) return;
+  session.file = file;
+  // Switch the next document opening from network ranges to the local copy.
+  session.sourceChanged = true;
 }
 
 async function withDocument(id, page, work, renderingTiles = false) {
   const session = active;
   if (!session || session.id !== id) throw new DOMException('PDF changed', 'AbortError');
+  if (!session.copyRequested && session.file?.size !== session.stored.bytes) {
+    // Browsing prepared overviews never needs the original. Once a member
+    // works with the PDF itself, keep a local copy for every later render.
+    session.copyRequested = true;
+    void downloadPDF(id, session.stored.bytes).then(copy => useLocalCopy(session, copy));
+  }
   // Knowing the next sheet's dimensions doesn't mean its drawing data has been read.
   const newPage = page && (!session.pages.has(page) || (renderingTiles && session.renderedPage !== page));
+  const local = session.file?.size === session.stored.bytes;
+  const exhausted = local ? session.pages.size >= localPageLimit || session.task?.bytesRead >= localRefreshAt
+    : session.task?.bytesRead >= refreshAt || session.pages.size >= remotePageLimit;
   if (!session.task || session.task.closed ||
-    (!session.busy && newPage && (session.task.bytesRead >= refreshAt || session.pages.size >= 8))) {
+    (!session.busy && (session.sourceChanged || (newPage && exhausted)))) {
     void session.task?.destroy();
     session.task = openRevision(id, session.stored, session.file);
+    session.sourceChanged = false;
     session.pages.clear();
     session.renderedPage = null;
   }
@@ -230,7 +257,15 @@ export async function manifest(id, stored, file) {
     void active?.task?.destroy();
     pdfium?.close();
     active = { id, stored, file, task: null, pages: new Set(), limitedPages: new Map(),
-      complexPages: new Map(), nativePages: new Map(), busy: 0 };
+      complexPages: new Map(), busy: 0 };
+    const session = active;
+    if (file?.size === stored.bytes) void storePDF(id, file);
+    else {
+      // Use this computer's copy when present. Otherwise the first read of
+      // the PDF itself (detail zoom, layers, search) fetches it once.
+      const local = await cachedPDF(id, stored.bytes);
+      if (local) session.file = local;
+    }
   }
   const prepared = new Map((stored.prepared_pages ?? []).map(([page, width, height, scale]) =>
     [page, sheetSpec(page, width, height, scale)]));
@@ -362,15 +397,21 @@ async function render(pdf, number, canvas, scale, signal, clip, retain = false, 
 function pdfiumWorker(id) {
   if (pdfium?.id === id) return pdfium;
   pdfium?.close();
+  const created = pdfium = createPdfium(id, () => { if (pdfium === created) pdfium = null; });
+  return created;
+}
+
+// A PDFium WASM worker. The viewer shares one; a preparation session owns its own.
+function createPdfium(id, closed = () => {}) {
   const worker = new Worker(pdfiumURL, { type: 'module', name: 'MGL Review PDFium' });
   let idle, rejectActive;
   const close = (reason = new DOMException('PDF render stopped', 'AbortError')) => {
     clearTimeout(idle);
     worker.terminate();
     rejectActive?.(reason);
-    if (pdfium?.close === close) pdfium = null;
+    closed();
   };
-  pdfium = { id, close, request: (data, signal) => {
+  return { id, close, request: (data, signal) => {
     signal.throwIfAborted();
     clearTimeout(idle);
     return new Promise((resolve, reject) => {
@@ -399,97 +440,20 @@ function pdfiumWorker(id) {
       catch (error) { close(error); }
     });
   } };
-  return pdfium;
 }
 
 function rasterRegion(geometry, scale, clip) {
   scale ??= clip.size / Math.max(geometry.width, geometry.height);
-  const region = clip.offset ? clip : { offset: [0, 0],
+  const region = clip?.offset ? clip : { offset: [0, 0],
     width: Math.ceil(geometry.width * scale), height: Math.ceil(geometry.height * scale) };
   return { scale, region };
 }
 
-class NativeRetry extends Error {
-  constructor(previous, retryAfter) {
-    super('High-resolution rendering is temporarily unavailable.');
-    const now = Date.now();
-    const requested = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - now;
-    this.delay = Math.min(30000, (previous?.delay ?? 500) * 2);
-    this.until = now + Math.max(this.delay, Number.isFinite(requested) ? requested : 0) + Math.random() * 250;
-  }
-
-  wait(signal) {
-    signal.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const abort = () => { clearTimeout(timer); reject(signal.reason); };
-      const timer = setTimeout(() => {
-        signal.removeEventListener('abort', abort);
-        resolve();
-      }, Math.min(2147483647, Math.ceil(this.until - Date.now())));
-      signal.addEventListener('abort', abort, { once: true });
-    });
-  }
-}
-
-async function renderNative(id, page, geometry, canvas, scale, signal, clip, session, report) {
-  // All viewport batches for this revision share the server's cooldown, even
-  // when panning replaces every pending tile with a new group.
-  const retry = session?.nativeRetry;
-  if (retry && Date.now() < retry.until) throw retry;
-  const raster = rasterRegion(geometry, scale, clip);
-  let blob;
-  try {
-    const response = await fetch(`/api/revisions/${encodeURIComponent(id)}/raster`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-MGL-Review': '1' },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(56000)]),
-      body: JSON.stringify({ page, geometry, ...raster })
-    });
-    if (!response.ok || response.headers.get('Content-Type') !== 'image/png') {
-      void response.body?.cancel().catch(() => {});
-      if (response.status === 401) throw Error('Sign in again to read this PDF');
-      if (response.status === 408 || response.status === 429 || response.status >= 500) {
-        throw new NativeRetry(retry, response.headers.get('Retry-After'));
-      }
-      return false;
-    }
-    const length = Number(response.headers.get('Content-Length'));
-    if (report && length > 0 && response.body && !response.headers.has('Content-Encoding')) {
-      let received = 0;
-      const measured = response.body.pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          received += chunk.byteLength;
-          report(Math.min(1, received / length));
-          controller.enqueue(chunk);
-        }
-      }));
-      blob = await new Response(measured, { headers: { 'Content-Type': 'image/png' } }).blob();
-    } else blob = await response.blob();
-  } catch (error) {
-    signal.throwIfAborted();
-    if (error instanceof TypeError || error.name === 'TimeoutError' || error.name === 'NetworkError') {
-      throw new NativeRetry(retry);
-    }
-    throw error;
-  }
-  if (session) session.nativeRetry = null;
-  const bitmap = await createImageBitmap(blob);
-  try {
-    signal.throwIfAborted();
-    const { width, height } = raster.region;
-    if (bitmap.width !== width || bitmap.height !== height) throw Error('Unexpected native tile size');
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0);
-    return true;
-  } finally { bitmap.close(); }
-}
-
-async function renderWithPDFium(id, stored, file, page, geometry, canvas, scale, signal, clip) {
+async function renderWithPDFium(pdfiumFor, id, stored, file, page, geometry, canvas, scale, signal, clip) {
   const raster = rasterRegion(geometry, scale, clip);
   const source = { url: `/api/revisions/${encodeURIComponent(id)}/original`, size: stored.bytes,
     pages: stored.total_pages, file: file?.size === stored.bytes ? file : null };
-  const pixels = await pdfiumWorker(id).request({ source, page, geometry, scale: raster.scale, clip: raster.region }, signal);
+  const pixels = await pdfiumFor(id).request({ source, page, geometry, scale: raster.scale, clip: raster.region }, signal);
   signal.throwIfAborted();
   const { region } = raster;
   canvas.width = region.width;
@@ -498,6 +462,8 @@ async function renderWithPDFium(id, stored, file, page, geometry, canvas, scale,
     .putImageData(new ImageData(new Uint8ClampedArray(pixels), region.width, region.height), 0, 0);
 }
 
+// Everything renders on this computer: PDF.js first, then the PDFium WASM
+// worker for sheets whose drawing is too complex for PDF.js.
 async function withPageRenderer(id, page, signal, work, { stored, tiles = false, foreground = false, progress } = {}) {
   const session = active?.id === id ? active : null;
   stored = session?.stored ?? stored;
@@ -512,75 +478,46 @@ async function withPageRenderer(id, page, signal, work, { stored, tiles = false,
     progress?.(0.02);
     return work(draw);
   }
-  // Prepared PNGs and both PDFium fallbacks are fixed to the source layer state.
-  // Never show those pixels as the result of a custom visibility request.
+  // The PDFium fallback is fixed to the source layer state. Never show its
+  // pixels as the result of a custom visibility request.
   const changes = session?.changes;
   if (changes) return withDocument(id, page, pdf => paint((canvas, scale, clip, retain) =>
     render(pdf, page, canvas, scale, signal, clip, retain, changes, report)), foreground);
-  const knownNative = session?.nativePages.get(page);
-  const serverHint = stored.native_pages?.includes(page) === true;
-  let geometry = knownNative?.geometry ?? session?.complexPages.get(page);
-  let browserLimit = knownNative?.browserLimit;
+  let geometry = session?.complexPages.get(page);
   if (!geometry) {
     let task, sheet;
     const draw = async pdf => {
       sheet = await pdf.getPage(page);
-      if (serverHint) {
-        geometry = { ...pageSize(sheet), view: sheet.view, rotation: sheet.rotate };
-        return null;
-      }
       return paint((canvas, scale, clip, retain) => render(pdf, page, canvas, scale, signal, clip, retain, null, report));
     };
     try {
-      let result;
       if (session) {
         const limit = session.limitedPages.get(page);
         if (limit) throw limit;
-        result = await withDocument(id, page, draw, foreground && !serverHint);
-      } else {
-        task = openRevision(id, stored, null, AbortSignal.any([signal, AbortSignal.timeout(45000)]));
-        const pdf = await task.promise;
-        if (pdf.numPages !== stored.total_pages) throw Error('Stored PDF sheet count does not match the file');
-        result = await Promise.race([draw(pdf), task.stopped]);
+        return await withDocument(id, page, draw, foreground);
       }
-      if (!serverHint) return result;
+      task = openRevision(id, stored, null, AbortSignal.any([signal, AbortSignal.timeout(45000)]));
+      const pdf = await task.promise;
+      if (pdf.numPages !== stored.total_pages) throw Error('Stored PDF sheet count does not match the file');
+      return await Promise.race([draw(pdf), task.stopped]);
     } catch (error) {
       if (!(error instanceof PDFRenderLimit) || !sheet) throw error;
+      if (error.resource !== 'drawing complexity') {
+        session?.limitedPages.set(page, error);
+        throw error;
+      }
       geometry = { ...pageSize(sheet), view: sheet.view, rotation: sheet.rotate };
-      if (error.resource === 'drawing complexity') session?.complexPages.set(page, geometry);
-      else browserLimit = error;
+      session?.complexPages.set(page, geometry);
     } finally { await task?.destroy(); }
   }
   signal.throwIfAborted();
   if (session && active !== session) throw new DOMException('PDF changed', 'AbortError');
   return paint(async (canvas, scale, clip) => {
-    if (!knownNative && !serverHint && !browserLimit) {
-      try { return await renderWithPDFium(id, stored, session?.file, page, geometry, canvas, scale, signal, clip); }
-      catch (error) {
-        if (!(error instanceof PDFRenderLimit)) throw error;
-        browserLimit = error;
-      }
-    }
-    signal.throwIfAborted();
-    try {
-      if (await renderNative(id, page, geometry, canvas, scale, signal, clip, session, report)) {
-        session?.nativePages.set(page, { geometry });
-        return;
-      }
-    } catch (error) {
-      if (tiles && error instanceof NativeRetry) {
-        // Do not repeat an expensive failed PDF.js or WASM render on each retry.
-        session.nativePages.set(page, { geometry, browserLimit });
-        session.nativeRetry = error;
-      }
+    try { return await renderWithPDFium(pdfiumWorker, id, stored, session?.file, page, geometry, canvas, scale, signal, clip); }
+    catch (error) {
+      if (error instanceof PDFRenderLimit) session?.limitedPages.set(page, error);
       throw error;
     }
-    if (browserLimit) {
-      session?.nativePages.delete(page);
-      session?.limitedPages.set(page, browserLimit);
-      throw browserLimit;
-    }
-    throw Error('High-resolution rendering is unavailable for this sheet.');
   });
 }
 
@@ -628,19 +565,9 @@ async function flushTiles(key, id, page, level, group) {
     for (const job of group) if (!job.signal.aborted) job.progress?.(fraction);
   } : undefined;
   try {
-    const renderGroup = () => withPageRenderer(id, page, controller.signal,
-      draw => renderTileGroup(draw, level.scale, group, controller.signal), { tiles: true, foreground, progress });
-    for (;;) {
-      try {
-        await schedule(renderGroup, controller.signal, foreground);
-        break;
-      } catch (error) {
-        if (!(error instanceof NativeRetry)) throw error;
-        // Leave the serial renderer free for other sheets and search. Re-enter
-        // through the visibility/priority queue with only the still-needed tiles.
-        await error.wait(controller.signal);
-      }
-    }
+    await schedule(() => withPageRenderer(id, page, controller.signal,
+      draw => renderTileGroup(draw, level.scale, group, controller.signal), { tiles: true, foreground, progress }),
+    controller.signal, foreground);
     for (const job of group) {
       if (job.signal.aborted) job.reject(job.signal.reason);
       else job.resolve();
@@ -718,12 +645,221 @@ export async function preview(id, page, size, image, signal, stored, progress) {
   await displayPreview(blob, image, signal);
 }
 
+function canvasBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('Could not encode sheet preview')), type, quality));
+}
+
+// Lossless WebP is 3–8× smaller than PNG for drawings, so overviews upload and
+// open faster. Chromium encodes WebP at quality 1 losslessly (VP8L); browsers
+// that cannot, or that encode lossy WebP, use PNG.
+let losslessWebP;
+function supportsLosslessWebP() {
+  return losslessWebP ??= (async () => {
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 2;
+    const blob = await canvasBlob(probe, 'image/webp', 1).catch(() => null);
+    if (blob?.type !== 'image/webp') return false;
+    return imageFormat(new Uint8Array(await blob.arrayBuffer()))?.format === 'webp';
+  })();
+}
+
+async function imageBlob(canvas) {
+  return await supportsLosslessWebP() ? canvasBlob(canvas, 'image/webp', 1) : canvasBlob(canvas, 'image/png');
+}
+
+async function thumbnailBlob(canvas) {
+  const ratio = Math.min(1, 192 / Math.max(canvas.width, canvas.height));
+  const width = Math.max(1, Math.round(canvas.width * ratio)), height = Math.max(1, Math.round(canvas.height * ratio));
+  const bitmap = await createImageBitmap(canvas, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' });
+  const small = document.createElement('canvas');
+  try {
+    small.width = width;
+    small.height = height;
+    small.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0);
+    return await imageBlob(small);
+  } finally {
+    bitmap.close();
+    small.width = small.height = 0;
+  }
+}
+
+// Same overview sizes the former server renderer used: the largest side that
+// fits this sheet's share of the revision's preview storage.
+const preparedSides = [2048, 1536, 1024, 768, 512, 256];
+
+// Prepare sheet overviews, thumbnails and title-block labels without touching
+// the viewer's open document or render queue, so preparation can run during
+// an upload or while another drawing is open.
+//
+// PDF.js (one worker) reads each sheet's geometry and title-block text. A pool
+// of PDFium WASM workers rasterizes the overviews in parallel, entirely off the
+// main thread: on a 20-thread workstation a heavy A1 sheet took 87 ms in one
+// PDFium worker against 207 ms with PDF.js, and four workers shared the work.
+// The former server renderer was PDFium too, so overviews look as before.
+// PDF.js renders any sheet PDFium cannot.
+//
+// `file` is the uploader's local PDF. Without it the session uses this
+// computer's cached copy or, failing that, reads the authorized original.
+const pdfiumSheetsPerWorker = 12;
+export const preparationWorkers = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2,
+  (navigator.deviceMemory ?? 8) >= 4 ? 4 : 1));
+
+export function openPreparation(id, stored, file) {
+  let source = file?.size === stored.bytes ? file : null;
+  let lookup = source ? null : undefined;
+  let task, opened = 0, switched = false, closed = false, lock = Promise.resolve(), fallbackPdfium;
+  const metadata = new Map();
+  const exclusive = work => {
+    const next = lock.then(() => {
+      if (closed) throw new DOMException('Preparation closed', 'AbortError');
+      return work();
+    });
+    lock = next.catch(() => {});
+    return next;
+  };
+  async function localSource() {
+    if (lookup === undefined) {
+      lookup = cachedPDF(id, stored.bytes);
+      source = await lookup;
+      if (!source) void downloadPDF(id, stored.bytes).then(copy => {
+        if (copy && !closed) { source = copy; switched = true; }
+      });
+    }
+    await lookup;
+  }
+  async function documentForSheet() {
+    await localSource();
+    const local = source?.size === stored.bytes;
+    const exhausted = local ? opened >= localPageLimit || task?.bytesRead >= localRefreshAt
+      : opened >= remotePageLimit || task?.bytesRead >= refreshAt;
+    if (!task || task.closed || switched || exhausted) {
+      void task?.destroy();
+      task = openRevision(id, stored, source);
+      opened = 0;
+      switched = false;
+    }
+    opened++;
+    const pdf = await Promise.race([task.promise, task.stopped]);
+    if (pdf.numPages !== stored.total_pages) throw Error('Stored PDF sheet count does not match the file');
+    return pdf;
+  }
+  // Geometry in PDF.js review coordinates, plus the sheet number and title.
+  function sheetMetadata(number, signal) {
+    if (!metadata.has(number)) metadata.set(number, exclusive(async () => {
+      signal.throwIfAborted();
+      const page = await (await documentForSheet()).getPage(number);
+      let name = null;
+      try { name = sheetName(page.getViewport({ scale: 1 }), (await page.getTextContent()).items); }
+      catch { signal.throwIfAborted(); }
+      return { ...pageSize(page), view: page.view, rotation: page.rotate, name };
+    }));
+    const pending = metadata.get(number);
+    pending.catch(() => metadata.delete(number));
+    return pending;
+  }
+
+  const slots = Array.from({ length: preparationWorkers }, () => ({ worker: null, used: 0, busy: false }));
+  const waiting = [];
+  function release(slot) {
+    slot.busy = false;
+    waiting.shift()?.();
+  }
+  async function acquire(signal) {
+    for (;;) {
+      signal.throwIfAborted();
+      const slot = slots.find(item => !item.busy);
+      if (slot) { slot.busy = true; return slot; }
+      await new Promise(resume => waiting.push(resume));
+    }
+  }
+  async function renderWithPool(number, meta, scale, canvas, signal) {
+    await localSource();
+    const raster = rasterRegion(meta, scale, null);
+    const request = { page: number, geometry: { width: meta.width, height: meta.height, view: meta.view, rotation: meta.rotation },
+      scale: raster.scale, clip: raster.region, source: { url: `/api/revisions/${encodeURIComponent(id)}/original`,
+        size: stored.bytes, pages: stored.total_pages, file: source?.size === stored.bytes ? source : null } };
+    const slot = await acquire(signal);
+    try {
+      for (let attempt = 0; ; attempt++) {
+        // Each PDFium worker has its own read budget; a fresh one resets it.
+        if (!slot.worker || slot.used >= pdfiumSheetsPerWorker) {
+          slot.worker?.close();
+          const worker = createPdfium(id, () => { if (slot.worker === worker) slot.worker = null; });
+          slot.worker = worker;
+          slot.used = 0;
+        }
+        slot.used++;
+        try {
+          const pixels = await slot.worker.request(request, signal);
+          canvas.width = raster.region.width;
+          canvas.height = raster.region.height;
+          canvas.getContext('2d', { alpha: false })
+            .putImageData(new ImageData(new Uint8ClampedArray(pixels), raster.region.width, raster.region.height), 0, 0);
+          return;
+        } catch (error) {
+          signal.throwIfAborted();
+          if (attempt > 0 || !(error instanceof PDFRenderLimit) || error.resource !== 'PDF data') throw error;
+          slot.used = pdfiumSheetsPerWorker;
+        }
+      }
+    } finally { release(slot); }
+  }
+  // PDF.js, then its own PDFium worker for drawings too complex for PDF.js.
+  function renderWithPdfjs(number, meta, scale, canvas, signal) {
+    return exclusive(async () => {
+      const pdf = await documentForSheet();
+      try { await render(pdf, number, canvas, scale, signal, null); }
+      catch (error) {
+        if (!(error instanceof PDFRenderLimit) || error.resource !== 'drawing complexity') throw error;
+        fallbackPdfium ??= createPdfium(id, () => { fallbackPdfium = null; });
+        await renderWithPDFium(() => fallbackPdfium, id, stored, source, number, meta, canvas, scale, signal, null);
+      }
+    });
+  }
+  async function sheet(number, budget, signal) {
+    const meta = await sheetMetadata(number, signal);
+    let limit;
+    for (const side of preparedSides) {
+      const scale = Math.min(16, (side - 0.000001) / Math.max(meta.width, meta.height));
+      const canvas = document.createElement('canvas');
+      const timed = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+      try {
+        try { await renderWithPool(number, meta, scale, canvas, timed); }
+        catch (error) {
+          signal.throwIfAborted();
+          try { await renderWithPdfjs(number, meta, scale, canvas, timed); }
+          catch (fallback) {
+            // A smaller overview needs less canvas and decoding memory.
+            if (!(fallback instanceof PDFRenderLimit)) throw fallback;
+            limit = fallback;
+            continue;
+          }
+        }
+        signal.throwIfAborted();
+        if (canvas.width !== Math.ceil(meta.width * scale) || canvas.height !== Math.ceil(meta.height * scale)) {
+          throw Error('Unexpected sheet preview size');
+        }
+        const [fit, thumb] = await Promise.all([imageBlob(canvas), thumbnailBlob(canvas)]);
+        if (fit.size + thumb.size <= budget) return { width: meta.width, height: meta.height, scale, name: meta.name, fit, thumb };
+      } finally { canvas.width = canvas.height = 0; }
+    }
+    throw limit ?? Error(`Sheet ${number} is too detailed to prepare. Download the original PDF.`);
+  }
+  function close() {
+    closed = true;
+    void task?.destroy();
+    fallbackPdfium?.close();
+    for (const slot of slots) slot.worker?.close();
+    for (const resume of waiting.splice(0)) resume();
+  }
+  return { sheet, close, parallel: preparationWorkers };
+}
+
 export async function dimensionReferences(id, number, signal) {
   const {readDimensionReferences} = await import('./pdf-dimensions.mjs');
   return schedule(() => {
     const session = active;
-    if (session?.id !== id || session.stored.native_pages?.includes(number) ||
-      session.nativePages.has(number) || session.limitedPages.has(number) || session.complexPages.has(number)) return [];
+    if (session?.id !== id || session.limitedPages.has(number) || session.complexPages.has(number)) return [];
     return withDocument(id, number, async pdf => {
       const page = await pdf.getPage(number);
       const config = await layerConfig(pdf, session.changes ?? [], 'display');

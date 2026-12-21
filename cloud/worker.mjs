@@ -1,12 +1,11 @@
 import { finish, login, logout, sessionHash, who } from './auth.mjs';
 import { authorizeEmbed, erpEnabled, erpOrigin, erpStart } from './erp-auth.mjs';
-import { attachmentLimit, pdfLimit, singlePdfLimit } from './files.mjs';
+import { attachmentLimit, pdfLimit, pdfPartSize } from './files.mjs';
 import { HttpError, idPattern, readJson, require, secure } from './http.mjs';
 import * as review from './review.mjs';
 import { completePDFUpload, startPDFUpload, uploadPDFPart } from './pdf-uploads.mjs';
 import { deliverNotice } from './erp-notices.mjs';
-import { renderRevision } from './native-render.mjs';
-import { preparedPage, retryPreparation } from './prepared-pages.mjs';
+import { preparedPage, savePreparedPage } from './prepared-pages.mjs';
 import { createFolder, deleteFolder, folders, moveDocuments, renameFolder } from './folders.mjs';
 import { react, readReactions } from './reactions.mjs';
 import { readLayers, writeLayers } from './layers.mjs';
@@ -21,14 +20,6 @@ function signalChange(env, ctx, documentId, deleted = false) {
   ctx.waitUntil(room(env, documentId).fetch('https://review-room/change', { method: 'POST',
     headers: deleted ? { 'X-Review-Deleted':'1' } : {} })
     .catch(() => console.warn('Review live signal unavailable')));
-}
-
-function startPreviewPreparation(env, ctx, revision) {
-  if (!env.NATIVE_RENDER) return;
-  ctx.waitUntil(env.NATIVE_RENDER.fetch(`https://native-render/prepare/${revision}`, { method: 'POST' })
-    .then(response => {
-      if (!response.ok) console.warn('Review preview preparation is pending');
-    }).catch(() => console.warn('Review preview preparation is pending')));
 }
 
 async function serve(request, env, url, ctx) {
@@ -58,7 +49,6 @@ async function serve(request, env, url, ctx) {
       env.FILES.list({ prefix: 'system/', limit: 1 })
     ]);
     require(schema?.success, 503, 'Storage unavailable');
-    if (env.NATIVE_RENDER) await db.prepare('SELECT page FROM native_raster_pages LIMIT 0').all();
     if (erp) require(await env.ERP_AUTH?.health(), 503, 'ERP authentication unavailable');
     if (erp && env.REVIEW_ROOMS) {
       await db.prepare('SELECT issue FROM erp_notices LIMIT 0').all();
@@ -66,7 +56,7 @@ async function serve(request, env, url, ctx) {
     }
     return Response.json({ status: 'ok', database: 'd1', files: 'r2', ...(erp ? { auth: 'erp' } : {}) });
   }
-  if (read && path === '/api/auth/config') return Response.json({ mode: erp ? 'erp' : 'cloud', pdfLimit, singlePdfLimit, attachmentLimit });
+  if (read && path === '/api/auth/config') return Response.json({ mode: erp ? 'erp' : 'cloud', pdfLimit, pdfPartSize, attachmentLimit });
   if (method === 'GET' && erp && path === '/api/auth/erp/start') return erpStart(url);
   if (!read) {
     require(request.headers.get('X-MGL-Review') === '1', 403, 'Missing request protection');
@@ -85,7 +75,7 @@ async function serve(request, env, url, ctx) {
   if (method === 'POST' && path === '/api/logout') return logout(db, request, env);
 
   const [, , group, id, operation, file, extra] = path.split('/');
-  const includeDirectory = ['bootstrap', 'employees', 'upload'].includes(group) ||
+  const includeDirectory = ['bootstrap', 'employees'].includes(group) ||
     (group === 'documents' && operation === 'mentionable') ||
     (group === 'issues' && ['comments', 'screenshots'].includes(operation) && ['POST','PATCH'].includes(method)) ||
     (method === 'POST' && (group === 'pdf-uploads' || (group === 'documents' && operation === 'issues')));
@@ -93,7 +83,7 @@ async function serve(request, env, url, ctx) {
   const query = url.searchParams;
   if (actor.embedProject) {
     const catalog = method === 'GET' && ['/api/bootstrap', '/api/documents'].includes(path);
-    const upload = method === 'POST' && ['/api/folders', '/api/upload', '/api/pdf-uploads'].includes(path);
+    const upload = method === 'POST' && ['/api/folders', '/api/pdf-uploads'].includes(path);
     const multipart = (method === 'PUT' && /^\/api\/pdf-uploads\/[a-f0-9]{32}\/parts\/\d+$/.test(path)) ||
       (method === 'POST' && /^\/api\/pdf-uploads\/[a-f0-9]{32}\/complete$/.test(path));
     require(catalog || upload || multipart, 403, 'Open the full Review workspace for this action');
@@ -124,7 +114,6 @@ async function serve(request, env, url, ctx) {
     if (method === 'POST' && operation === 'complete' && !file) {
       const result = await completePDFUpload(db, env.FILES, actor, id);
       signalChange(env, ctx, result.document);
-      startPreviewPreparation(env, ctx, result.revision);
       return Response.json(result);
     }
   }
@@ -165,15 +154,9 @@ async function serve(request, env, url, ctx) {
     require(path === `/api/revisions/${id}/prepared/${file}/${extra}`, 404, 'Preview not found');
     return preparedPage(env.FILES, await review.revision(db, id, actor), file, extra, method);
   }
-  if (method === 'POST' && group === 'revisions' && idPattern.test(id ?? '') && operation === 'prepare' && !file) {
-    await review.revision(db, id, actor);
-    require(env.NATIVE_RENDER, 503, 'PDF preparation is unavailable');
-    await retryPreparation(db, id);
-    startPreviewPreparation(env, ctx, id);
-    return Response.json({ accepted: true }, { status: 202 });
-  }
-  if (method === 'POST' && group === 'revisions' && idPattern.test(id ?? '') && operation === 'raster' && !file) {
-    return renderRevision(db, env.NATIVE_RENDER, request, id, await review.revision(db, id, actor, true), ctx);
+  if (method === 'PUT' && group === 'revisions' && idPattern.test(id ?? '') && operation === 'prepared' && file && !extra) {
+    // Any member's browser may publish a missing sheet preview of this revision.
+    return Response.json(await savePreparedPage(db, env.FILES, request, await review.revision(db, id, actor), file));
   }
   if (group === 'markups' && idPattern.test(id ?? '') && operation === 'image' && !file && read) {
     return review.markupImage(db, env.FILES, request, id, actor);
@@ -213,7 +196,6 @@ async function serve(request, env, url, ctx) {
       result = await (query.get('history') === '1' ? review.myWorkHistory(db, actor) : review.myWork(db, actor));
       break;
     case 'GET notifications//': result = await review.notifications(db, actor, query.get('details') === '1'); break;
-    case 'POST upload//': result = await review.upload(db, env.FILES, request, url, actor); break;
   }
   if (!file && result === undefined && group === 'notifications' && id && operation === 'read' && method === 'POST') {
     result = await review.readNotification(db, actor, decodeURIComponent(id));
@@ -253,7 +235,6 @@ async function serve(request, env, url, ctx) {
   require(result !== undefined, 404, 'Not found');
   if (!read) {
     signalChange(env, ctx, result.document_id ?? result.document, group === 'documents' && method === 'DELETE');
-    if (group === 'upload') startPreviewPreparation(env, ctx, result.revision);
     const notice = (group === 'documents' && operation === 'issues') || (group === 'issues' && operation === 'transition');
     if (notice && erp) ctx.waitUntil(deliverNotice(db, env.ERP_AUTH, result.id, result.version)
       .catch(() => console.warn('Review ERP notice is pending retry')));

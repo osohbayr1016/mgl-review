@@ -11,12 +11,15 @@ import {drawing,doc,revision} from './layer-fixture.mjs';
 import {digest} from './http.mjs';
 
 const require=createRequire(import.meta.url);
-const {Miniflare}=require(process.env.MINIFLARE_PATH || 'miniflare');
+const miniflare=require(process.env.MINIFLARE_PATH || 'miniflare');
+const {Miniflare}=miniflare;
+// Miniflare 5 converts the earlier single-Worker options with its own helper.
+const v4Options=options=>miniflare.convertV4MiniflareOptions?.(options)??options;
 const pagesWorker=process.env.MGL_PAGES_WORKER || './worker.mjs';
 const teamWorker=process.env.MGL_TEAM_WORKER || './team-worker.mjs';
 const bundle=await build({stdin:{contents:`export {default} from ${JSON.stringify(pagesWorker)}; export {ReviewRoom} from ${JSON.stringify(teamWorker)};`,
   resolveDir:process.cwd()},bundle:true,write:false,format:'esm',external:['cloudflare:workers'],target:'es2023'});
-const mf=new Miniflare({host:'127.0.0.1',https:true,modules:true,script:bundle.outputFiles[0].text,
+const mf=new Miniflare(v4Options({host:'127.0.0.1',https:true,modules:true,script:bundle.outputFiles[0].text,
   compatibilityDate:'2026-08-06',bindings:{ALLOW_LOCAL:'1'},d1Databases:['DB'],r2Buckets:['FILES'],
   durableObjects:{REVIEW_ROOMS:'ReviewRoom'},serviceBindings:{ASSETS:request=>{
     const url=new URL(request.url);
@@ -25,7 +28,7 @@ const mf=new Miniflare({host:'127.0.0.1',https:true,modules:true,script:bundle.o
     const type={'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp'};
     try{return new Response(readFileSync(path),{headers:{'Content-Type':type[extname(path)]||'application/octet-stream'}});}
     catch{return new Response(null,{status:404});}
-  }}});
+  }}}));
 const root=resolve(process.argv[2]||'dist');
 const errors=[];
 let browser;

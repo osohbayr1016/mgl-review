@@ -1,4 +1,6 @@
-const parallelParts = 3;
+// Every PDF is sent as parts that stream straight into storage. Several parts
+// in flight hide each request's round trip and keep the connection busy.
+const parallelParts = 4;
 const sampleSize = 64 * 1024;
 const mib = value => (value / 1024 ** 2).toFixed(1);
 const uploadIDs = new Map();
@@ -70,13 +72,8 @@ async function retry(request, signal) {
   }
 }
 
-export async function uploadPDF({ api, file, query, pages, actor, progress, singleLimit, signal }) {
+export async function uploadPDF({ api, file, query, pages, actor, progress, signal }) {
   signal?.throwIfAborted();
-  if (file.size <= singleLimit) {
-    progress(`Uploading ${mib(file.size)} MiB…`);
-    return api('/upload?' + query, { method: 'POST', body: file, signal: uploadSignal(signal, file.size),
-      headers: { 'X-MGL-PDF-Pages': String(pages) } });
-  }
   const fileKey = await identity(file);
   const key = `mgl-upload:${actor}:${await sha256(new TextEncoder().encode(`${query}:${fileKey}`))}`;
   const newID = () => crypto.randomUUID().replaceAll('-', '');

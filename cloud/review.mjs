@@ -1,14 +1,13 @@
 import { checkedShape, checkedTaskShape, taskShapes } from '../web/markup-model.mjs';
 import { idPattern, newId, nonempty, now, readBytes, require, unixNow } from './http.mjs';
-import { attachmentLimit, downloadFile, openPDFBody, publishFile, singlePdfLimit } from './files.mjs';
+import { attachmentLimit, downloadFile, publishFile } from './files.mjs';
 import { syncEmployee, syncEmployees } from './erp-auth.mjs';
-import { preparationStateColumn, preparedPagesColumn } from './prepared-pages.mjs';
+import { preparationBytesColumn, preparationStateColumn, preparedPagesColumn } from './prepared-pages.mjs';
 import { documentVersion, folders, permitFolderUpload, projectArgs, projectScope as scopeForProject } from './folders.mjs';
-import { publishedBatchUpload, recordBatchUpload } from './upload-keys.mjs';
+import { recordBatchUpload } from './upload-keys.mjs';
 import { layerColumn } from './layers.mjs';
 import { latestRevision, reviewSummary } from './sheet-reviews.mjs';
 
-const nativePages = `(SELECT json_group_array(n.page) FROM native_raster_pages n WHERE n.revision=r.id) AS native_pages`;
 // Revisions are append-only. Use publication order even when two uploads share a timestamp.
 const revisionRows = `FROM revisions r
   JOIN assets a ON a.key=r.asset AND a.ready=1 WHERE r.doc=? ORDER BY r.rowid DESC`;
@@ -185,8 +184,8 @@ export async function member(db, doc, actor) {
   return row;
 }
 
-export async function revision(db, id, actor, withNativePages = false) {
-  const row = await db.prepare(`SELECT r.*,a.bytes${withNativePages ? `,${nativePages},${preparedPagesColumn},${preparationStateColumn},${layerColumn}` : ''} FROM revisions r
+export async function revision(db, id, actor, withManifest = false) {
+  const row = await db.prepare(`SELECT r.*,a.bytes${withManifest ? `,${preparationBytesColumn},${preparedPagesColumn},${preparationStateColumn},${layerColumn}` : ''} FROM revisions r
     JOIN assets a ON a.key=r.asset AND a.ready=1
     JOIN active_documents d ON d.id=r.doc ${projectJoin} JOIN members m ON m.doc=r.doc WHERE r.id=? AND m.actor=? AND ${projectScope}`)
     .bind(id, actor.id, ...projectArgs(actor)).first();
@@ -210,8 +209,8 @@ function pdfManifest(row) {
   }
   return { version: 1, renderer: 'browser', total_pages: row.pages, bytes: row.bytes,
     ...(row.layers ? {layers:JSON.parse(row.layers)} : {}),
-    native_pages: JSON.parse(row.native_pages ?? '[]'), prepared_pages: prepared, sheet_names,
-    preparation_state: row.preparation_state ?? 'partial' };
+    prepared_pages: prepared, sheet_names, preparation_state: row.preparation_state ?? 'queued',
+    preparation_bytes: row.preparation_bytes ?? 0 };
 }
 
 export function uploadInput(query) {
@@ -280,37 +279,6 @@ export async function uploadStatements(db, actor, input, doc) {
   return statements;
 }
 
-export async function upload(db, bucket, request, url, actor) {
-  const input = uploadInput(url.searchParams);
-  const doc = input.existing ?? newId();
-  const rev = newId();
-  const key = `revisions/${rev}/original.pdf`;
-  const statements = await uploadStatements(db, actor, input, doc);
-  const pages = Number(request.headers.get('X-MGL-PDF-Pages'));
-  requirePages(pages);
-  const length = request.headers.get('Content-Length');
-  require(length !== null, 411, 'Content length required');
-  require(/^\d+$/.test(length), 400, 'Invalid content length');
-  const bytes = Number(length);
-  require(bytes <= singlePdfLimit, 413, 'Use multipart upload for this PDF');
-  const previous = await publishedBatchUpload(db, actor, input, pages, bytes);
-  if (previous) return previous;
-  const data = await openPDFBody(request, bytes);
-  try {
-    await publishFile(db, bucket, { key, author: actor.id, data, bytes, type: 'application/pdf',
-      statements: sha256 => [...statements,
-        db.prepare('INSERT INTO revisions(id,doc,author,asset,sha256,pages,created) VALUES(?,?,?,?,?,?,?)')
-          .bind(rev, doc, actor.id, key, sha256, pages, now())] });
-  } catch (error) {
-    const completed = await publishedBatchUpload(db, actor, input, pages, bytes);
-    if (completed) return completed;
-    throw error;
-  } finally {
-    if (!data.locked) void data.cancel().catch(() => {});
-  }
-  return { document: doc, revision: rev, pages };
-}
-
 export async function workspace(db, doc, actor, explicit) {
   await member(db, doc, actor);
   return workspaceSnapshot(db, doc, explicit);
@@ -319,13 +287,13 @@ export async function workspace(db, doc, actor, explicit) {
 async function workspaceSnapshot(db, doc, explicit) {
   const [people, versions, cursor, markups, ...issues] = await db.batch([
     db.prepare('SELECT actor FROM members WHERE doc=? ORDER BY actor').bind(doc),
-    db.prepare(`SELECT ${revisionColumns},${nativePages},${preparedPagesColumn},${preparationStateColumn},${layerColumn} ${revisionRows}`).bind(doc),
+    db.prepare(`SELECT ${revisionColumns},${preparationBytesColumn},${preparedPagesColumn},${preparationStateColumn},${layerColumn} ${revisionRows}`).bind(doc),
     db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM journal WHERE doc=?').bind(doc), markupQuery(db, doc), ...issueQueries(db, doc)
   ]);
   const selected = explicit ? versions.results.find(item => item.id === explicit) : versions.results[0];
   require(selected, 404, 'Revision not found');
   return { members: people.results.map(row => row.actor),
-    revisions: versions.results.map(({ native_pages, prepared_pages, preparation_state, layers, ...row }) => row), issues: assembleIssues(issues), markups: markups.results.map(sharedMarkup),
+    revisions: versions.results.map(({ preparation_bytes, prepared_pages, preparation_state, layers, ...row }) => row), issues: assembleIssues(issues), markups: markups.results.map(sharedMarkup),
     revision: selected.id, manifest: pdfManifest(selected), seq: cursor.results[0].seq };
 }
 

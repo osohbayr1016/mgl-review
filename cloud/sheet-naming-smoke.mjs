@@ -1,16 +1,13 @@
 // Local PDFium + synthetic D1. --live only reads the published viewer.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {readFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
 import {resolve, sep, extname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {PDFDocument} from 'pdf-lib';
 import {fixture, doc, revision, issue} from './layer-fixture.mjs';
-import {readPreparedPage} from './prepared-pages.mjs';
 
 const root = resolve(process.argv[2] || 'dist'), live = process.argv.includes('--live');
 const worker = (await import(pathToFileURL(resolve(root,'_worker.js')))).default;
@@ -39,34 +36,18 @@ const {request,sqlite,hits} = await fixture({fetch:(req,env,ctx)=>{
   }};
   return worker.fetch(req,env,ctx);
 }},Buffer.from(bytes));
-const reservation = createServer().listen(0,'127.0.0.1');
-await once(reservation,'listening');
-const port = reservation.address().port;
-await new Promise(done=>reservation.close(done));
-const base = 'http://127.0.0.1:'+port;
-const cwd = fileURLToPath(new URL('../',import.meta.url));
-const native = spawn(process.env.MGL_RENDER_PYTHON || 'python',['cloud/native-render/server.py'],{
-  cwd,windowsHide:true,env:{...process.env,PYTHONPATH:cwd,RENDER_PORT:String(port)},stdio:['ignore','inherit','inherit']
-});
 let browser;
 try {
-  for (let i=0;;i++) {
-    try { if ((await fetch(base+'/health',{method:'HEAD'})).headers.get('X-Review-Sheet-Names')==='1') break; }
-    catch {}
-    assert(i<50 && native.exitCode===null);
-    await delay(100);
-  }
-  assert.equal((await fetch(base+'/source/'+revision+'?offset=0&total='+bytes.length,{method:'PUT',body:bytes})).status,204);
+  // Sheets are prepared in the member's browser (see browser-prepare-smoke.mjs).
+  // Seed the published result: two named sheets, one unnamed drawing and two
+  // older sheets without an indexed label.
   sqlite.exec(`UPDATE revisions SET pages=${pages} WHERE id='${revision}'`);
+  const names = [null,{number:'A-101',title:'Ground Floor Plan'},{number:'A-102',title:'Roof Plan'}];
   for (let page=1;page<=pages;page++) {
-    const options = {method:'POST',body:JSON.stringify({pages,page})};
-    const {name,width,height,scale} = await readPreparedPage(await fetch(base+'/prepare/'+revision,options));
-    assert.deepEqual(name, [null,{number:'A-101',title:'Ground Floor Plan'},{number:'A-102',title:'Roof Plan'}][page]??null);
-    assert.deepEqual(await (await fetch(base+'/sheet-name/'+revision,options)).json(),name);
     sqlite.prepare('INSERT OR REPLACE INTO review_prepared_pages(revision,page,width,height,scale,sheet_number,sheet_title) VALUES(?,?,?,?,?,?,?)')
-      .run(revision,page,width,height,scale,name?.number??'',name?.title??'');
+      .run(revision,page,1000,700,2047.999999/1000,names[page]?.number??'',names[page]?.title??'');
   }
-  console.log('PASS native preparation, names-only backfill and unnamed drawing');
+  console.log('PASS seeded browser-prepared sheets');
   const origin = 'https://mgl-review.pages.dev', errors = [];
   // Intercept every desktop request. The active view is deliberately not the roof.
   const plan='00000001-2222-3333-4444-555555555555-12345678', roof=plan.slice(0,-1)+'9';
@@ -329,6 +310,5 @@ try {
   console.log('PASS linked correction guide, missing and wrong project, exact target on retry');
 } finally {
   await browser?.close();
-  native.kill();
   sqlite.close();
 }

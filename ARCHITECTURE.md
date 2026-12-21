@@ -2,6 +2,46 @@
 
 Standalone private engineering drawing review platform. ERP owns identity, project access and delivery through its notification inbox.
 
+## Current system design — 2026-12-21
+
+This section describes the system as it runs today. Later sections are a dated history and may describe removed parts.
+
+**Sizing.** Production serves one company: a few dozen ERP accounts, a handful of daily users, and a few dozen PDFs (under 1 GiB in total; the largest around 200 MiB and 100 sheets), growing by 10–15 PDFs. The design is a single modular monolith on Cloudflare's free tier, with heavy PDF work done on each member's own computer. No queue, container or extra service is needed at this scale.
+
+```
+ Member's browser (Edge/Chrome)                     Cloudflare (free tier)
+ ┌──────────────────────────────────┐               ┌───────────────────────────────┐
+ │ workspace.js  viewer + review UI │── /api ──────▶│ Pages Functions  worker.mjs   │──▶ D1  mgl-review-db
+ │ browser-pdf.mjs                  │               │  auth, membership, workflow   │──▶ R2  originals, previews
+ │   PDF.js worker  → detail tiles  │◀─ PNG/JSON ───│                               │──▶ ERP_AUTH service binding
+ │   PDFium WASM    → complex sheets│               └───────────────────────────────┘
+ │   PDFium pool    → overview WebP │── PUT prepared ▲
+ │ pdf-cache.mjs  Cache Storage copy│               ┌───────────────────────────────┐
+ │ sheet-names.mjs title-block text │◀── WebSocket ─│ team-worker.mjs  Durable Object│ live rooms, ERP retry cron
+ └──────────────────────────────────┘               └───────────────────────────────┘
+```
+
+**Request flow for a new PDF.**
+
+1. The browser uploads the PDF to R2 in 8 MiB multipart parts, four at a time, whatever the file size. Parts stream straight into R2, so the Worker stays within the Workers Free CPU limit. D1 records the immutable revision, and a trigger creates its `review_preview_jobs` row in state `queued`.
+2. During the upload, `web/sheet-publish.mjs` prepares every sheet from the local file. `openPreparation` in `web/browser-pdf.mjs` reads geometry and the sheet number/title with PDF.js, while a pool of PDFium WASM workers renders the 2048 px overviews in parallel. An overview is smaller if the sheet's share of the 256 MiB preview budget requires it; the thumbnail is 192 px. Images are lossless WebP, or PNG where the browser cannot encode it. Once the revision exists they go to R2 through `PUT /api/revisions/:id/prepared/:page`. The Worker checks membership, request protection, PNG headers and exact pixel dimensions. It ignores a sheet that is already published and marks the job `ready` when every sheet exists.
+3. Every other member opens the drawing from those prepared PNGs, which their browser caches as private and immutable. Zooming renders sharp tiles locally with PDF.js. The first real read of the PDF stores the original in Cache Storage, so later work needs no network.
+
+**Why this design.**
+
+- *Cost.* The former Cloudflare Containers renderer needed the Workers Paid plan plus usage. Members' desktops already run PDF.js and PDFium WASM for detail rendering, so moving the one-time overview step there removes the only paid component.
+- *Speed.* After the first read, detail rendering reads local disk instead of 256 KiB network ranges through the Worker. The PDF.js document is kept for 32 sheets instead of being reopened every 8 sheets or 48 MiB. Tile memory is sized to the device instead of phone-safe constants.
+- *Simplicity.* There is one deployable for the app, one for live rooms, and no renderer service, container image, cron preparation queue or Python runtime in production.
+
+**Accepted limits.**
+
+- A new revision is prepared at the speed of its first opener's computer. Others see the same progress screen until it finishes.
+- Prepared images are trusted from any document member. The server validates structure and dimensions but cannot verify the pixels against the PDF.
+- Sheets beyond both browser renderers' limits (very large embedded scans) are not rendered in detail; members download the original.
+- Revisions are immutable, so the local copy never needs invalidation. Sign-out clears it, but a shared Windows profile still holds copies until then.
+
+**Code map (production path).** `cloud/worker.mjs` routes the API. `cloud/review.mjs` handles documents, revisions and the workflow. `cloud/prepared-pages.mjs` stores browser-prepared sheets. `cloud/pdf-uploads.mjs` handles multipart upload. `cloud/team-worker.mjs` runs live rooms and ERP retries. On the browser side, `web/workspace.js` is the viewer and review UI, `web/browser-pdf.mjs` handles rendering, preparation and render scheduling, `web/pdf-cache.mjs` keeps the local PDF copy, and `web/sheet-names.mjs` reads title blocks. `engine/`, `review/` and the root Dockerfile are the earlier local FastAPI pilot. They are not part of production.
+
 ## Prepared browser previews — 2026-12-11
 
 Single and multipart publication use the same D1 revision trigger to enqueue preparation. Migration 0006 also queues existing immutable revisions. The private native Worker takes a bounded lease, resumes source staging when possible, and asks the PDFium child to render a lossless fit image and thumbnail. The child uses the native crop and rotation and the source page's PDF user unit. Authenticated workspace snapshots include ready page dimensions, raster scales and the revision's preparation state. R2 serves saved images through the same ERP project and document membership checks as the original.

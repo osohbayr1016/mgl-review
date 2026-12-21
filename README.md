@@ -2,6 +2,22 @@
 
 Start with [AGENTS.md](AGENTS.md) and [PROJECT_SPEC.md](PROJECT_SPEC.md), then the latest entry in [ROADMAP.md](ROADMAP.md). [ARCHITECTURE.md](ARCHITECTURE.md) explains the current local pilot versus the target deployment, [BENCHMARK.md](BENCHMARK.md) records actual measurements, and [ERP_BRIDGE.md](ERP_BRIDGE.md) records the deferred integration contract. The complete source tree accompanies these files. The sections below are historical setup and implementation notes; use the latest section when they differ.
 
+
+## Production app (`cloud/` + `web/`) — quick start
+
+Production is the Cloudflare app in `cloud/` (API Worker, D1, R2, live-room Worker) with the browser viewer in `web/`. PDFs are rendered on each member's computer; there is no server-side renderer. Read the first section of [ARCHITECTURE.md](ARCHITECTURE.md) for the current design and [DEPLOYMENT.md](DEPLOYMENT.md) for releases. With Node 24:
+
+```sh
+cd cloud
+npm ci
+npm test                          # API and Worker tests
+node --test ../tests/*.test.mjs   # viewer module tests
+npm run build                     # writes cloud/dist and checks PDF.js patches
+node browser-prepare-smoke.mjs    # Edge end-to-end: prepare, open, zoom, local copy
+```
+
+The Python `engine/` and `review/` packages below are the earlier local FastAPI pilot and are not used in production.
+
 ---
 
 # MGL Review — P0/P1 local starter
