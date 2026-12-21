@@ -1,5 +1,5 @@
 pypdfium2>=4.30,<6
-Pillow>=10,<13
+Pillow>=13.0.0,<14
 reportlab>=4,<5
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
