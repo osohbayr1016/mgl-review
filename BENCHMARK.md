@@ -865,3 +865,11 @@ Same workstation. Run with `node cloud/zoom-scroll-bench.mjs .wrangler/free-plan
 | 12 / 40 ms | candidate | 2,121 ms | 1,953 ms | 150 ms | 3 / 0 |
 
 Zoomed navigation is about a third faster, and the main thread no longer rasterizes tiles. Against the original server-renderer build (10,321 ms cold for 24 sheets) the total gain is about 60%. Not measured: smaller CPUs, real Revit sheets, and frame times during continuous panning.
+
+## PDF list columns and row menu — 2026-12-29
+
+Functional checks only. List load time and D1 cost were not measured. The document list now reads the uploader, size and rename count for each PDF, so measure it on a large project before release.
+
+- `cd cloud && npm test`: 49/49. `node --test ../tests/*.test.mjs`: 92/92. `python -m unittest discover -s tests`: 74/74.
+- `node embed-catalog-smoke.mjs dist` and `node catalog-move-smoke.mjs dist` passed in Chrome with synthetic data.
+- `python scripts/browser_smoke.py` passed against the local pilot.

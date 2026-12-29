@@ -338,7 +338,7 @@ Any drawing member can assign a new markup to an eligible teammate with drawing 
 
 ## Shared PDF filing — 2026-12-14
 
-In the full hosted catalog, reviewers can organize PDFs they can access in their own folders in the same project. A reviewer may move an unfiled PDF uploaded by a teammate. Only the current folder owner can take a PDF out of that folder. The destination must be the main list or another folder owned by the actor. Placement is shared with existing drawing members. The original PDF creator retains the sole right to withdraw the PDF as a reviewer. Folder ownership gives no additional PDF permissions. Embedded ERP tokens retain their catalog and upload scope.
+In the full hosted catalog, reviewers can organize PDFs they can access in their own folders in the same project. A reviewer may move an unfiled PDF uploaded by a teammate. Only the current folder owner can take a PDF out of that folder. The destination must be the main list or another folder owned by the actor. Placement is shared with existing drawing members. The original PDF creator retains the sole right to withdraw the PDF as a reviewer. Folder ownership gives no additional PDF permissions. The embedded ERP tab can move PDFs under the same rules since 2026-12-29.
 
 POST /api/documents/move accepts a target folder ID or null and up to 100 unique document IDs with current source and version. A single conditional SQL insert checks membership, ERP scope, source, destination and versions for the entire selection before appending the moves. The catalog_locations view overlays the latest move on the original upload receipt. A null destination or a deleted folder returns the PDF to the main list. The drawing catalog version adds the last move sequence to the journal sequence. Folder versions include the latest incoming and outgoing sequences. No drawing journal entries, revisions or memberships change during filing.
 
@@ -382,7 +382,7 @@ The wait releases the serial rendering queue. After the wait, the batch goes thr
 
 In the full Review catalog, a reviewer can rename a folder they own from its row or from inside the folder. PATCH /api/folders/{id} takes a title and the current folder version. A conditional insert checks the active folder, owner, ERP project and version. The folder_renames record holds both names, the actor, time and prior version. Its trigger updates the title atomically. Each rename increments the catalog version by one, so older rename and delete requests conflict. Moves and uploads refresh the open folder version.
 
-Folder links use the same ID throughout. PDF revisions, upload receipts, placement, sharing and project membership are unchanged. Embedded ERP sessions keep the existing catalog and upload permissions.
+Folder links use the same ID throughout. PDF revisions, upload receipts, placement, sharing and project membership are unchanged. The embedded ERP tab can rename folders since 2026-12-29.
 
 ## PDF sheet rotation — 2026-12-15
 
@@ -549,3 +549,13 @@ The note field and sheet-local picker follow the selected draft ID. Selection of
 An assignment's original creator is the actor on its version-zero event. The PDF owner remains its reviewer. With current drawing access, the creator can withdraw their own open assignment even when someone else owns the drawing. This permission adds no general edit or approval rights. Existing reviewer permissions, standalone markup ownership and layer locks still apply.
 
 `DELETE /api/issues/{id}/task-mark` accepts the expected version and a zero-based index in the stored task. Sheet rows translate their local position to that index. The server removes one unlocked member of an open multi-mark task for its creator or reviewer. It resolves inherited pages before promoting a new primary and records the same versioned edit, history and notification as a markup update. It rejects stale versions and attempts to remove the last mark. The separate whole-task action uses the existing soft deletion endpoint and an explicit confirmation. With multiple marks, the canvas trash and Delete shortcut require a specific selection.
+
+## PDF list columns and row menu — 2026-12-29
+
+`web/catalog-actions.mjs` holds the columns, the menu and the Move, Share and Details dialogs. `workspace.js` decides which actions a member gets. The list shows the uploader, date and size of the newest ready revision. A folder shows its creator and its newest change: creation, rename, move or a visible PDF inside it. The bootstrap, document and move responses carry these fields, so the list needs no extra request.
+
+Right-click and the row's ⋮ button open the same menu. An action that the server would refuse stays visible with the reason. Share copies the normal Review address and grants no access. Delete stays in the full workspace.
+
+The embedded token now also permits `PATCH /api/folders/{id}`, `PATCH /api/documents/{id}` and `POST /api/documents/move`. The existing project, membership, ownership and version checks apply to each. Originals stay outside the frame's scope: Download opens `/projects/{id}?download=1` in a new tab, which uses the member's own Review session. The ERP page doesn't grant the frame clipboard access, so Copy link falls back to the selected field.
+
+The creator of a PDF can rename it. `document_renames` records both names, the actor, time and prior version, and its trigger updates the title in the same write. Each rename increments the PDF's catalog version. A repeated upload compares the file with its first name, so receipts stay valid after a rename. Original downloads use the current title as the file name.

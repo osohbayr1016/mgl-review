@@ -546,7 +546,7 @@ def create_app(root,accounts,bridge=None,erp_launch=None,public_origin=None,*,st
                         'page-scale.mjs', 'scale-dialog.mjs', 'assignee-search.mjs',
                         "mgl-review.svg","plan.svg","apple-touch-icon.png","review-preview.png",
                         "chatgpt-review.mjs","chatgpt-worker.mjs","pdf-pick.mjs","revit-pick.mjs","revit-title.mjs","revit-bridge.mjs","raster-pick.mjs",
-                        "approval-queue.mjs","approval-queue.css","reply-screenshot.mjs",
+                        "approval-queue.mjs","approval-queue.css","catalog-actions.mjs","reply-screenshot.mjs",
                         "mentions.mjs","sheet-reviews.mjs","split-view.mjs","sheet-turn.mjs","revit-sync.mjs","revision-check.mjs","smart-sync.css",
                         "drawing-qa.mjs","drawing-qa.css"}:raise HTTPException(404)
         return FileResponse(WEB/name)

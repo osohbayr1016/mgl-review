@@ -55,6 +55,7 @@ export async function fixture(worker,source=drawing()) {
   migrate('0019_catalog_moves');
   migrate('0020_folder_renames');
   migrate('0021_comment_changes');
+  migrate('0022_document_renames');
   const db = {
     prepare(sql) {
       const statement = sqlite.prepare(sql);

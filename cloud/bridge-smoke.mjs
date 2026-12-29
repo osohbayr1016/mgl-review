@@ -67,15 +67,21 @@ try{
  console.log('PASS add-in download, Edge to .NET endpoint, persisted link, second account opens linked target');
  await other.goto('/folders/'+folder);
  await other.getByRole('link',{name:title,exact:true}).waitFor();
- assert.equal(await other.locator('.catalog-delete').count(),0);
+ await other.locator('.catalog-more').click();
+ assert.equal(await other.getByRole('menuitem',{name:'Delete'}).count(),0);
+ await other.keyboard.press('Escape');
  await page.goto('/folders/'+folder);
- const remove=page.getByRole('button',{name:'Delete PDF '+title,exact:true});
+ const remove={click:async()=>{
+  await page.getByRole('button',{name:'Actions for '+title,exact:true}).click();
+  await page.getByRole('menuitem',{name:'Delete'}).click();
+ },waitFor:options=>page.getByRole('link',{name:title}).waitFor(options)};
  await remove.click();
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
  await remove.waitFor();
  await page.goto('/');
  await page.setViewportSize({width:390,height:840});
- await page.getByRole('button',{name:'Delete folder '+folderTitle,exact:true}).click();
+ await page.getByRole('button',{name:'Actions for '+folderTitle,exact:true}).click();
+ await page.getByRole('menuitem',{name:'Delete'}).click();
  await page.locator('#catalogDeleteSubmit').click();
  await remove.waitFor();
  assert(await page.evaluate(()=>window.document.documentElement.scrollWidth<=innerWidth));

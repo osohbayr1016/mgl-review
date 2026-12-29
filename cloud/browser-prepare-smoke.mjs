@@ -49,7 +49,7 @@ const migrate = name => sqlite.exec(readFileSync(new URL(`./migrations/${name}.s
 for (const name of ['0001_review', '0002_erp_auth', '0003_pdf_uploads', '0004_erp_notices', '0005_native_raster_pages',
   '0006_prepared_pdf_pages', '0007_deleted_markups', '0008_review_folders', '0009_batch_document_uploads', '0010_review_layers',
   '0011_catalog_deletions', '0012_issue_revit', '0014_shared_markups', '0013_reactions', '0015_sheet_reviews', '0016_sheet_names',
-  '0017_correction_numbers', '0018_comment_mentions', '0019_catalog_moves', '0020_folder_renames', '0021_comment_changes']) migrate(name);
+  '0017_correction_numbers', '0018_comment_mentions', '0019_catalog_moves', '0020_folder_renames', '0021_comment_changes', '0022_document_renames']) migrate(name);
 const token = crypto.randomUUID().replaceAll('-', '').repeat(2);
 sqlite.exec(`INSERT INTO accounts VALUES('peer','Peer','employee','peer',9999999999);
   INSERT INTO accounts VALUES('owner','Owner','reviewer','owner',9999999999);

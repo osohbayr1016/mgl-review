@@ -12,7 +12,9 @@ export async function publishedBatchUpload(db, actor, input, pages, bytes) {
   const table = input.folder ? 'folder_documents' : 'batch_document_uploads';
   const scopeColumn = input.folder ? 'folder' : 'project_scope';
   const scope = input.folder ?? projectScope(actor, input);
-  const row = await db.prepare(`SELECT d.id AS document,r.id AS revision,r.pages,a.bytes,d.title
+  // A retry carries the file's first name, also after someone renames the PDF.
+  const row = await db.prepare(`SELECT d.id AS document,r.id AS revision,r.pages,a.bytes,
+      COALESCE((SELECT old_title FROM document_renames WHERE doc=d.id ORDER BY version LIMIT 1),d.title) AS title
     FROM ${table} u JOIN active_documents d ON d.id=u.doc
     JOIN revisions r ON r.doc=d.id JOIN assets a ON a.key=r.asset AND a.ready=1
     WHERE u.${scopeColumn}=? AND u.upload_key=? AND d.owner=? ORDER BY r.rowid LIMIT 1`)

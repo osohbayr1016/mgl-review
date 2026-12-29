@@ -19,10 +19,18 @@ const folderVersion = `((SELECT COALESCE(MAX(fd.rowid),0) FROM folder_documents 
   + (SELECT COALESCE(MAX(seq),0) FROM catalog_moves WHERE destination=f.id)
   + (SELECT COUNT(*) FROM folder_renames WHERE folder=f.id))`;
 export const documentVersion = `((SELECT COALESCE(MAX(seq),0) FROM journal WHERE doc=d.id)
-  + (SELECT COALESCE(MAX(seq),0) FROM catalog_moves WHERE doc=d.id))`;
+  + (SELECT COALESCE(MAX(seq),0) FROM catalog_moves WHERE doc=d.id)
+  + (SELECT COUNT(*) FROM document_renames WHERE doc=d.id))`;
+export const ownerName = record => `(SELECT name FROM accounts WHERE id=${record}) AS owner_name`;
+// The browser adds the newest PDF it can see in the folder.
+const folderChanged = `MAX(f.created,
+  COALESCE((SELECT MAX(renamed_at) FROM folder_renames WHERE folder=f.id),''),
+  COALESCE((SELECT MAX(moved_at) FROM catalog_moves WHERE source=f.id),''),
+  COALESCE((SELECT MAX(moved_at) FROM catalog_moves WHERE destination=f.id),'')) AS modified`;
 
 export async function folders(db, actor) {
-  const { results } = await db.prepare(`SELECT f.id,f.title,f.erp_project,f.owner,${folderVersion} AS version FROM active_folders f
+  const { results } = await db.prepare(`SELECT f.id,f.title,f.erp_project,f.owner,${ownerName('f.owner')},f.created,${folderChanged},
+    ${folderVersion} AS version FROM active_folders f
     WHERE ${folderScope} ORDER BY f.title,f.id`).bind(...folderArgs(actor)).all();
   return results;
 }
@@ -94,6 +102,21 @@ export async function renameFolder(db, id, actor, { version, title: value }) {
     RETURNING folder AS id,title,version+1 AS version`)
     .bind(version, title, now(), id, actor.id, ...projectArgs(actor), version, title).first();
   require(result, 409, 'Folder changed or unavailable. Refresh the list.');
+  return result;
+}
+
+// Only the person who added the PDF can rename it. Revisions and upload receipts keep their identity.
+export async function renameDocument(db, id, actor, { version, title: value }) {
+  require(actor.role === 'reviewer', 403, 'Reviewer required');
+  require(Number.isSafeInteger(version) && version >= 0, 400, 'Invalid drawing version');
+  const title = nonempty(value, 240, 'drawing name');
+  const result = await db.prepare(`INSERT INTO document_renames(doc,version,old_title,title,actor,renamed_at)
+    SELECT d.id,?,d.title,?,d.owner,? FROM members m JOIN active_documents d ON d.id=m.doc
+    LEFT JOIN document_projects p ON p.doc=d.id
+    WHERE d.id=? AND m.actor=? AND d.owner=m.actor AND ${projectScope('p.erp_project')} AND ${documentVersion}=? AND d.title<>?
+    RETURNING doc AS id,title,version+1 AS version`)
+    .bind(version, title, now(), id, actor.id, ...projectArgs(actor), version, title).first();
+  require(result, 409, 'PDF changed or unavailable. Refresh the list.');
   return result;
 }
 

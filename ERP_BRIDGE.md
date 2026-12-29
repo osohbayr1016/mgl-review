@@ -52,7 +52,7 @@ Review delivery uses a transactional outbox, at-least-once attempts and acknowle
 
 ## ERP project detail integration — 2026-12-11
 
-The ERP Review tab opens `/embed/<project-id>` on the canonical Review origin. The iframe accepts messages from the canonical ERP origin and asks the ERP page to authorize a challenge bound to the project and frame verifier. Review exchanges the existing one-use ERP code through the private service and keeps the project-bound token in the frame's memory. The server permits catalog and new-upload calls for that token and rechecks ERP project access and document membership. The iframe uses dedicated framing headers. Its versioned PDF worker request uses a separate cache key and the matching embedder policy.
+The ERP Review tab opens `/embed/<project-id>` on the canonical Review origin. The iframe accepts messages from the canonical ERP origin and asks the ERP page to authorize a challenge bound to the project and frame verifier. Review exchanges the existing one-use ERP code through the private service and keeps the project-bound token in the frame's memory. The server permits catalog, new-upload, folder and PDF rename, and PDF move calls for that token and rechecks ERP project access and document membership. The iframe uses dedicated framing headers. Its versioned PDF worker request uses a separate cache key and the matching embedder policy.
 
 The standalone `/erp-projects/<project-id>` route survives ERP sign-in. Both surfaces use the same `mgl:<id>` document association and Review storage. The ERP Review tab offers in-place PDF upload and navigates to the full Review project when requested. Opening a PDF from the iframe uses the full Review viewer.
 

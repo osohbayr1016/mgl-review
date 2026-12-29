@@ -21,7 +21,7 @@ for (const file of ['mgl-review.svg', 'plan.svg', 'apple-touch-icon.png', 'revie
 const page = await readFile(location('../web/workspace.html'), 'utf8');
 await writeFile(location('dist/index.html'), page
   .replace('<html lang="en">', '<html lang="en" data-renderer="browser">'));
-for (const file of ['workspace.js', 'workspace.css', 'assignee-search.mjs', 'geometry.mjs', 'live.mjs', 'sketch.mjs', 'reactions.mjs', 'emoji-glyphs.mjs', 'emoji.json', 'emoji.LICENSE.txt',
+for (const file of ['workspace.js', 'workspace.css', 'catalog-actions.mjs', 'assignee-search.mjs', 'geometry.mjs', 'live.mjs', 'sketch.mjs', 'reactions.mjs', 'emoji-glyphs.mjs', 'emoji.json', 'emoji.LICENSE.txt',
   'reaction-emoji.LICENSE.txt', ...Array.from({length:16},(_,i)=>'reaction-emoji-'+i+'.webp'), 'pdf-upload.mjs',
   'markup-model.mjs', 'markup-geometry.mjs', 'markup-svg.mjs', 'markup-controls.mjs', 'polygon-clip.mjs',
   'chatgpt-review.mjs', 'chatgpt-worker.mjs', 'sheet-reviews.mjs',

@@ -3,7 +3,7 @@ import { idPattern, newId, nonempty, now, readBytes, require, unixNow } from './
 import { attachmentLimit, downloadFile, publishFile } from './files.mjs';
 import { syncEmployee, syncEmployees } from './erp-auth.mjs';
 import { preparationBytesColumn, preparationStateColumn, preparedPagesColumn } from './prepared-pages.mjs';
-import { documentVersion, folders, permitFolderUpload, projectArgs, projectScope as scopeForProject } from './folders.mjs';
+import { documentVersion, folders, ownerName, permitFolderUpload, projectArgs, projectScope as scopeForProject } from './folders.mjs';
 import { recordBatchUpload } from './upload-keys.mjs';
 import { layerColumn } from './layers.mjs';
 import { latestRevision, reviewSummary } from './sheet-reviews.mjs';
@@ -110,7 +110,9 @@ export function profile(actor) {
 }
 
 export async function documents(db, actor) {
-  const { results } = await db.prepare(`SELECT d.*,p.erp_project,loc.folder AS folder_id,${documentVersion} AS version,${pdfVersion} AS pdf_version,${reviewSummary}
+  const { results } = await db.prepare(`SELECT d.*,p.erp_project,loc.folder AS folder_id,${documentVersion} AS version,${pdfVersion} AS pdf_version,${reviewSummary},
+      ${ownerName('d.owner')},r.id AS revision,r.created AS modified,(SELECT name FROM accounts WHERE id=r.author) AS uploader,
+      r.pages,(SELECT bytes FROM assets WHERE key=r.asset) AS bytes
     FROM members m JOIN active_documents d ON d.id=m.doc ${projectJoin} ${latestRevision}
     JOIN catalog_locations loc ON loc.doc=d.id
     WHERE m.actor=? AND ${projectScope} ORDER BY d.title,d.id`).bind(actor.id, ...projectArgs(actor)).all();
@@ -185,7 +187,7 @@ export async function member(db, doc, actor) {
 }
 
 export async function revision(db, id, actor, withManifest = false) {
-  const row = await db.prepare(`SELECT r.*,a.bytes${withManifest ? `,${preparationBytesColumn},${preparedPagesColumn},${preparationStateColumn},${layerColumn}` : ''} FROM revisions r
+  const row = await db.prepare(`SELECT r.*,a.bytes,d.title AS drawing_title${withManifest ? `,${preparationBytesColumn},${preparedPagesColumn},${preparationStateColumn},${layerColumn}` : ''} FROM revisions r
     JOIN assets a ON a.key=r.asset AND a.ready=1
     JOIN active_documents d ON d.id=r.doc ${projectJoin} JOIN members m ON m.doc=r.doc WHERE r.id=? AND m.actor=? AND ${projectScope}`)
     .bind(id, actor.id, ...projectArgs(actor)).first();
@@ -195,7 +197,7 @@ export async function revision(db, id, actor, withManifest = false) {
 
 export async function revisionAsset(db, bucket, request, id, actor, original) {
   const row = await revision(db, id, actor, !original);
-  return original ? downloadFile(bucket, row, request, 'application/pdf', 'drawing.pdf') :
+  return original ? downloadFile(bucket, row, request, 'application/pdf', row.drawing_title + '.pdf') :
     Response.json({ ...pdfManifest(row), ...(row.sha256 ? { source_sha256: row.sha256 } : {}) });
 }
 

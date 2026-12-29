@@ -788,3 +788,12 @@ Team Worker 2db70faa on 98d616d3 adds the private ReviewTasks.list entrypoint fo
 - **Results.** Median zoomed sheet 233 → 150 ms; 24-sheet walk-through 5.9 → 4.1 s cold.
 - **Verification.** `npm test` 48/48, viewer tests 92/92, all 26 runnable Edge and Miniflare smokes passed.
 - **Limits.** Not yet measured for frame time while panning, or on low-core office PCs (they use 1–2 workers).
+
+## PDF list columns and row menu — 2026-12-29
+
+- **Status.** Source only, from the `feat/catalog-drive-menu` pull request on top of `a0e9b18`. Not released. No production, D1 or ERP change.
+- **Added.** Uploader, date and size columns with sorting; a right-click and ⋮ menu; Move, Share and Details dialogs; PDF rename; filing and renaming inside the ERP project tab.
+- **Before release.** The live viewer is newer than `main`. On 2026-12-29 the published workspace.js, index.html, browser-pdf.mjs, chatgpt-review.mjs, image-format.mjs and sheet-publish.mjs differed from `a0e9b18`, while 37 other public files matched. Bring that newer source into Git and combine it with this change first. Deploying `main` as it stands would remove the Claude, audit, register and release check features.
+- **Expected conflict.** The permission block in `catalogRow`. Use the live `canAddToFolder(record)` for the drop target and `canDeleteFromCatalog(record)` for Delete in `catalogMenuGroups`.
+- **Verification.** cloud `npm test` 49/49, viewer tests 92/92, Python 74/74. The new embed smoke covers the ERP handshake in a cross-origin frame. The catalog move, PDF drop, PDF versions and 17 other browser smokes passed in Chrome, and `scripts/browser_smoke.py` passed against the local pilot. The remaining smokes need pilot accounts, Windows or a second build and did not run.
+- **Limits.** Not checked against real ERP accounts or the live Worker source, which is not in Git.

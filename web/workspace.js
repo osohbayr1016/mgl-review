@@ -5,6 +5,7 @@ import {names,freehand,multi,single,limits,checkedShape,checkedTaskShape,taskSha
 import {bounds,toPage,world,moveVertex,dragItems,duplicate,manipulate,selectedIds} from './markup-geometry.mjs';
 import {shapeElement as drawMarkup,selectionLayer} from './markup-svg.mjs';
 import {createPalette,setupCommands,showProperties,navigationControl,textKinds} from './markup-controls.mjs';
+import {catalogCells,createCatalogDialogs,createCatalogMenu,sortRecords,withFolderDates} from './catalog-actions.mjs';
 import {catalogReview,createSheetReviews} from './sheet-reviews.mjs';
 import {createApprovalQueue} from './approval-queue.mjs';
 import {createSplitView} from './split-view.mjs';
@@ -24,6 +25,7 @@ const projectPath=id=>'/projects/'+encodeURIComponent(id);
 const projectRoute=/^\/projects\/([a-f0-9]{32})\/?$/;
 const folderPath=id=>'/folders/'+encodeURIComponent(id);
 const folderRoute=/^\/folders\/([a-f0-9]{32})\/?$/;
+const originalPath=revision=>'/api/revisions/'+revision+'/original';
 const appName=document.querySelector('meta[name=application-name]').content;
 const reviewProjectPath=id=>'/erp-projects/'+id;
 const reviewProjectRoute=/^\/erp-projects\/([1-9][0-9]{0,14})\/?$/;
@@ -866,7 +868,7 @@ document.addEventListener('keydown',event=>{
  entry.querySelector('summary').focus();
 });
 const catalogChecks=new Map();
-const selectAllPdfs=$('catalogSelectAll'),destination=$('catalogDestination'),moveSubmit=$('catalogMoveSubmit');
+const selectAllPdfs=$('catalogSelectAll'),moveSubmit=$('catalogMoveSubmit');
 const catalogDragType='application/x-mgl-review-pdfs',moveLimit=100;
 let draggedPdfs=null,movingPdfs=false;
 function selectedPdfs(){
@@ -893,13 +895,8 @@ function syncCatalogSelection(){
  $('catalogMoveHint').hidden=hasSelection;
  $('catalogMoveHint').textContent=folderView?'Select PDFs to move them to another folder or the main list.':
   'Drag PDFs onto a folder or select them to move.';
- destination.hidden=moveSubmit.hidden=!hasSelection;
- if(!hasSelection)return;
- const choices=moveTargets(selection).map(f=>[f.id,f.title]);
- if(selection.every(d=>d.folder_id))choices.unshift(['root','Main list']);
- options(destination,[['','Move to…'],...choices]);
- moveSubmit.textContent='Move ('+selection.length+')';
- moveSubmit.disabled=true;
+ $('catalogSelected').textContent=hasSelection?selection.length+' selected':'';
+ $('catalogClear').hidden=moveSubmit.hidden=!hasSelection;
 }
 selectAllPdfs.onchange=()=>{
  let count=0;
@@ -907,10 +904,12 @@ selectAllPdfs.onchange=()=>{
  if(count>moveLimit)notify('Select up to '+moveLimit+' PDFs per move.');
  syncCatalogSelection();
 };
-destination.onchange=()=>{moveSubmit.disabled=!destination.value;};
-moveSubmit.onclick=()=>{
- if(destination.value)movePdfs(selectedPdfs(),destination.value==='root'?null:folders.find(f=>f.id===destination.value));
+$('catalogClear').onclick=()=>{
+ for(const check of catalogChecks.keys())check.checked=false;
+ syncCatalogSelection();
+ selectAllPdfs.focus();
 };
+moveSubmit.onclick=()=>catalogDialogs.askMove(selectedPdfs());
 function refreshCatalog(result){
  docs=result.documents;
  folders=result.folders;
@@ -945,7 +944,7 @@ window.addEventListener('drop',clearCatalogDrag);
 window.addEventListener('blur',clearCatalogDrag);
 function catalogDropTarget(target,folder){
  const accepts=event=>draggedPdfs&&event.dataTransfer?.types.includes(catalogDragType)&&
-  (folder?moveTargets(draggedPdfs).includes(folder):draggedPdfs.every(d=>d.folder_id));
+  (folder?moveTargets(draggedPdfs).some(target=>target.id===folder.id):draggedPdfs.every(d=>d.folder_id));
  target.ondragover=event=>{
   if(!accepts(event))return;
   event.preventDefault();
@@ -979,8 +978,60 @@ function enablePdfMove(item,link,drawing){
   event.dataTransfer.effectAllowed='move';
  };
 }
+const catalogSort={key:null,descending:false};
+const catalogMenu=createCatalogMenu({el,icon});
+const catalogDialogs=createCatalogDialogs({$,el,icon,state:()=>({folders,documents:docs,projects:me.projectNames}),
+ targets:moveTargets,move:movePdfs});
+$('catalogColumns').onclick=event=>{
+ const key=event.target.closest('button')?.dataset.sort;
+ if(!key)return;
+ // Dates and sizes start with the newest and the largest.
+ catalogSort.descending=(catalogSort.key??'name')===key?!catalogSort.descending:key==='modified'||key==='bytes';
+ catalogSort.key=key;
+ renderCatalog();
+};
+function showCatalogSort(){
+ for(const button of $('catalogColumns').querySelectorAll('button')){
+  const active=button.dataset.sort===(catalogSort.key??'name');
+  if(active)button.dataset.order=catalogSort.descending?'descending':'ascending';
+  else delete button.dataset.order;
+  button.setAttribute('aria-label','Sort by '+button.textContent.toLocaleLowerCase()+(active?', '+button.dataset.order:''));
+ }
+}
+// Null means allowed. Text explains why the action is unavailable.
+function renameLimit(record){return record.owner===me.id?null:'Only '+(record.owner_name??'the owner')+' can rename this.';}
+function moveLimitFor(record){
+ const parent=folders.find(folder=>folder.id===record.folder_id);
+ if(record.folder_id)return parent?.owner===me.id?null:'Only '+(parent?.owner_name??'the folder owner')+' can move PDFs out of this folder.';
+ return moveTargets([record]).length?null:'Create your own folder in this project first.';
+}
+function catalogMenuGroups(record,type,path){
+ const file=type==='file',manages=me.role==='reviewer'&&Number.isSafeInteger(record.version);
+ const chosen=file?selectedPdfs():[];
+ if(chosen.length>1&&chosen.includes(record)){
+  return [[{label:'Move '+chosen.length+' PDFs…',glyph:'folder',run:()=>catalogDialogs.askMove(chosen)}]];
+ }
+ const share=file?projectPath(record.id):folderPath(record.id);
+ const open=[{label:'Open',glyph:type,href:path,newTab:embeddedProject&&file}];
+ if(!embeddedProject)open.push({label:'Open in new tab',glyph:'link',href:path,newTab:true});
+ // The frame has no sign-in cookie, so its download starts in the full workspace.
+ if(file&&record.revision)open.push(embeddedProject?{label:'Download',glyph:'download',href:path+'?download=1',newTab:true}:
+  {label:'Download',glyph:'download',href:originalPath(record.revision),download:record.title+'.pdf'});
+ const change=[];
+ if(manages)change.push({label:'Rename',glyph:'pen',reason:renameLimit(record),run:()=>openFolderForm(record,type)});
+ if(manages&&file&&folderCreateAvailable){
+  change.push({label:'Move to…',glyph:'folder',reason:moveLimitFor(record),run:()=>catalogDialogs.askMove([record])});
+ }
+ change.push({label:'Share',glyph:'user',run:()=>catalogDialogs.share(record,type,share)});
+ const remove=!embeddedProject&&manages&&(file||record.owner===me.id)?[{label:'Delete',glyph:'trash',danger:true,
+  reason:record.owner===me.id?null:'Only the PDF creator can delete this PDF.',
+  run:()=>confirmCatalogDeletion(file?'PDF':'folder',record)}]:[];
+ return [open,change,[{label:'Details',glyph:'info',run:()=>catalogDialogs.details(record,type)}],remove];
+}
 function renderCatalog(){
  const status=$('catalogStatus');
+ catalogMenu.close();
+ showCatalogSort();
  $('catalogSearch').parentElement.hidden=$('catalogLibrary').hidden=!(docs.length||folders.length);
  status.hidden=!docs.some(drawing=>drawing.review?.total);
  if(status.hidden)status.value='all';
@@ -994,12 +1045,12 @@ function renderCatalog(){
  const counts=new Map();
  for(const drawing of docs)if(drawing.folder_id)counts.set(drawing.folder_id,(counts.get(drawing.folder_id)??0)+1);
  const inProject=item=>!catalogProjectKey||item.erp_project===catalogProjectKey;
- const entries=folderView||filtering?[]:folders.filter(folder=>inProject(folder)&&matches(folder.title,me.projectNames?.[folder.erp_project])).map(folder=>{
+ const entries=folderView||filtering?[]:sortRecords(withFolderDates(folders,docs),catalogSort).filter(folder=>inProject(folder)&&matches(folder.title,me.projectNames?.[folder.erp_project])).map(folder=>{
   const detail=[!catalogProjectKey&&me.projectNames?.[folder.erp_project],pdfCount(counts.get(folder.id)??0)].filter(Boolean).join(' · ');
   return catalogRow((embeddedProject?catalogProjectPath:'')+folderPath(folder.id),'folder',folder,detail);
  });
  const shownFolders=entries.length;
- for(const drawing of docs){
+ for(const drawing of sortRecords(docs,catalogSort)){
   if(!inProject(drawing))continue;
   if(folderView?drawing.folder_id!==folderView.id:drawing.folder_id&&!search&&!filtering)continue;
   if(filtering){
@@ -1013,9 +1064,10 @@ function renderCatalog(){
   const folderTitle=folderById.get(drawing.folder_id)?.title;
   if(!matches(drawing.title,project,folderTitle))continue;
   const detail=folderView?null:[folderTitle,!catalogProjectKey&&project].filter(value=>value&&value!==drawing.title).join(' · ');
-  entries.push(catalogRow(projectPath(drawing.id),'file',drawing,detail,folderById.get(drawing.folder_id)));
+  entries.push(catalogRow(projectPath(drawing.id),'file',drawing,detail));
  }
  $('catalogList').replaceChildren(...entries);
+ $('catalogColumns').hidden=!entries.length;
  if(folderView?.owner===me.id)catalogDropTarget($('folderHome'),null);
  syncCatalogSelection();
  const summary=[shownFolders?shownFolders+(shownFolders===1?' folder':' folders'):null,pdfCount(entries.length-shownFolders)];
@@ -1023,7 +1075,7 @@ function renderCatalog(){
  $('catalogEmpty').textContent=entries.length?'':filtering?'No PDFs match these filters.':search?'No PDFs match your search.':'No PDFs are available yet.';
 }
 function pdfCount(count){return count+(count===1?' PDF':' PDFs');}
-function catalogRow(path,type,record,detail,parent){
+function catalogRow(path,type,record,detail){
  const {title}=record;
  const item=el('li'),link=el('a',null,'catalog-link'),label=el('span',null,'catalog-name');
  item.dataset.kind=type;
@@ -1038,7 +1090,7 @@ function catalogRow(path,type,record,detail,parent){
  label.append(name);
  if(detail)label.append(el('small',detail));
  if(type==='file')catalogReview(link,label,record.review);
- link.append(icon(type),label,icon('right'));
+ link.append(icon(type),label,catalogCells(el,record));
  item.append(link);
  if(type==='file'&&!embeddedProject){
   const replace=action(null,()=>showUpload({drawing:record}),'catalog-replace');
@@ -1047,30 +1099,22 @@ function catalogRow(path,type,record,detail,parent){
   replace.setAttribute('aria-label','Replace PDF · '+title);
   item.append(replace);
  }
- if(!embeddedProject&&me.role==='reviewer'&&Number.isSafeInteger(record.version)){
-  const owned=record.owner===me.id,file=type==='file';
-  if(!file&&owned){
-   catalogDropTarget(link,record);
-   const rename=action('Rename',()=>openFolderForm(record),'catalog-rename');
-   rename.prepend(icon('pen'));
-   rename.title='Rename folder';
-   rename.setAttribute('aria-label','Rename folder '+title);
-   item.append(rename);
-  }
-  if(file&&folderCreateAvailable&&(record.folder_id?parent?.owner===me.id:moveTargets([record]).length)){
-   enablePdfMove(item,link,record);
-  }
-  if(owned||file){
-   const kind=file?'PDF':'folder';
-   const remove=action(file?null:'Delete',()=>confirmCatalogDeletion(kind,record),'danger catalog-delete');
-   if(file)remove.classList.add('pdf-trash');
-   remove.prepend(icon('trash'));
-   remove.disabled=!owned;
-   remove.title=owned?'Delete '+kind:'Only the PDF creator can delete this PDF';
-   remove.setAttribute('aria-label',remove.title+' '+title);
-   item.append(remove);
-  }
+ if(me.role==='reviewer'&&Number.isSafeInteger(record.version)){
+  if(type==='folder'&&record.owner===me.id)catalogDropTarget(link,record);
+  if(type==='file'&&folderCreateAvailable&&!moveLimitFor(record))enablePdfMove(item,link,record);
  }
+ const actions='Actions for '+title;
+ const more=setIcon(el('button',null,'icon-button catalog-more'),'more',actions);
+ more.type='button';
+ more.title='More actions';
+ more.setAttribute('aria-haspopup','menu');
+ more.setAttribute('aria-expanded','false');
+ more.onclick=()=>catalogMenu.open(more,catalogMenuGroups(record,type,path),actions);
+ item.oncontextmenu=event=>{
+  event.preventDefault();
+  catalogMenu.open(link,catalogMenuGroups(record,type,path),actions,{x:event.clientX,y:event.clientY});
+ };
+ item.append(more);
  return item;
 }
 
@@ -1117,7 +1161,7 @@ function showPdfView(viewer,unavailable=null,folder=null){
  $('collaborators').hidden=!viewer||(browserPDF&&!live.enabled);
  $('upload').hidden=!viewer;
  $('newFolder').hidden=viewer||Boolean(unavailable||folder)||!folderCreateAvailable||me.role!=='reviewer';
- $('renameFolder').hidden=viewer||Boolean(unavailable||embeddedProject)||me.role!=='reviewer'||
+ $('renameFolder').hidden=viewer||Boolean(unavailable)||me.role!=='reviewer'||
   folder?.owner!==me.id||!Number.isSafeInteger(folder?.version);
  $('catalogUpload').hidden=viewer||Boolean(unavailable)||me.role!=='reviewer'||Boolean(folder&&folder.owner!==me.id);
  $('catalogProjectLabel').hidden=viewer||Boolean(unavailable||reviewProject||folder)||!me.projects;
@@ -1165,6 +1209,8 @@ window.addEventListener('popstate',()=>{if(activePath!==location.pathname)locati
 
 async function boot(){
  const url=new URL(location.href);
+ const download=url.searchParams.get('download')==='1';
+ url.searchParams.delete('download');
  const link=embeddedProject?null:url.searchParams.get('issue');
  const requested=projectRoute.exec(url.pathname)?.[1];
  const requestedFolder=embeddedFolder??folderRoute.exec(url.pathname)?.[1];
@@ -1217,6 +1263,13 @@ async function boot(){
   if(opened&&correction)showIssue(correction);
  }
  if(link&&(!target?.document_id||target.document_id!==id))notify(target?.error??'Correction not found');
+ const wanted=download&&docs.find(drawing=>drawing.id===requested);
+ if(wanted?.revision){
+  const file=el('a');
+  file.href=originalPath(wanted.revision);
+  file.download=wanted.title+'.pdf';
+  file.click();
+ }
 }
 $('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('/login',{method:'POST',body:{id:$('account').value,token:$('token').value}});$('token').value='';await boot();}catch(e){$('loginError').textContent=e.message;}};
 $('logout').onclick=safe(async()=>{
@@ -4785,10 +4838,12 @@ function renderDetail(){
   history.append(el('div',[name(h.actor),h.description,h.at?new Date(h.at).toLocaleString():''].join(' · '),'entry'));
  }
 }
-function openCatalogDialog(id){
+function openCatalogDialog(id,modal=!embeddedProject){
  if(batchAbort&&id!=='batchDialog')return;
  const dialog=$(id);
- if(!embeddedProject){
+ if(modal){
+  // New folder shows this form inside the frame. Rename opens it above the list.
+  if(dialog.parentElement===$('embedForms'))document.body.append(dialog);
   dialog.showModal();
   return;
  }
@@ -4797,7 +4852,7 @@ function openCatalogDialog(id){
  if(dialog.parentElement!==region)region.append(dialog);
  dialog.show();
 }
-let newFolderId,editingFolder;
+let newFolderId,editing;
 function uploadProject(select,label,fixedProject){
  const projects=Object.keys(me.projects??{});
  const project=fixedProject??(projects.length===1?projects[0]:null);
@@ -4806,59 +4861,67 @@ function uploadProject(select,label,fixedProject){
  select.required=Boolean(me.projects);
  select.disabled=Boolean(project);
 }
-function openFolderForm(folder=null){
+// The same form creates a folder and renames a folder or a PDF.
+function openFolderForm(record=null,type='folder'){
  if($('folderSubmit').disabled)return;
- editingFolder=folder;
+ const file=type==='file';
+ $('folderDialog').close();
+ editing=record&&{record,file};
  $('folderForm').reset();
  $('folderFormMessage').textContent='';
- $('newFolderTitle').textContent=folder?'Rename folder':'New folder';
- $('folderSubmit').textContent=folder?'Save':'Create folder';
- if(folder){
-  $('folderName').value=folder.title;
+ $('newFolderTitle').textContent=file?'Rename PDF':record?'Rename folder':'New folder';
+ $('folderNameLabel').textContent=file?'PDF name':'Folder name';
+ $('folderName').maxLength=file?240:160;
+ $('folderSubmit').textContent=record?'Save':'Create folder';
+ if(record){
+  $('folderName').value=record.title;
   $('folderProjectLabel').hidden=$('folderProject').disabled=true;
  }else{
   uploadProject($('folderProject'),$('folderProjectLabel'),catalogProjectKey);
   newFolderId=crypto.randomUUID().replaceAll('-','');
  }
- openCatalogDialog('folderDialog');
- if(folder)$('folderName').select();
+ openCatalogDialog('folderDialog',record?true:undefined);
+ if(record)$('folderName').select();
 }
 $('newFolder').onclick=()=>openFolderForm();
 $('renameFolder').onclick=()=>openFolderForm(folderView);
 $('folderDialog').oncancel=event=>{if($('folderSubmit').disabled)event.preventDefault();};
-async function renameFolder(folder,title){
- const saved=await api('/folders/'+folder.id,{method:'PATCH',body:{title,version:folder.version}});
- Object.assign(folder,saved);
+async function renameRecord({record:{id,version},file},title){
+ const list=file?docs:folders;
+ const saved=await api((file?'/documents/':'/folders/')+id,{method:'PATCH',body:{title,version}});
+ const record=Object.assign(list.find(item=>item.id===id),saved);
  $('folderDialog').close();
- if(folderView){
-  $('catalogTitle').textContent=folder.title;
-  document.title=folder.title+' · '+appName;
+ if(folderView?.id===id){
+  $('catalogTitle').textContent=title;
+  document.title=title+' · '+appName;
  }else{
-  folders.sort((a,b)=>a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
+  list.sort((a,b)=>a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
+  if(file)options($('documents'),docs.map(d=>[d.id,d.title]));
   const selection=new Set(selectedPdfs());
   renderCatalog();
   for(const [check,drawing] of catalogChecks)check.checked=selection.has(drawing);
   syncCatalogSelection();
-  const renamed=$('catalogList').querySelector('a[href="'+folderPath(folder.id)+'"] + .catalog-rename');
-  (renamed??$('catalogSearch')).focus();
+  const row=$('catalogList').querySelector('a[href$="'+(file?projectPath(id):folderPath(id))+'"]');
+  (row?.parentElement.querySelector('.catalog-more')??$('catalogSearch')).focus();
  }
- notify('Folder renamed');
-};
+ notify((file?'PDF':'Folder')+' renamed to '+record.title);
+}
 $('folderForm').onsubmit=async event=>{
  event.preventDefault();
- const button=$('folderSubmit'),field=$('folderName'),title=field.value.trim();
+ const button=$('folderSubmit'),field=$('folderName');
+ const title=field.value.trim().replace(editing?.file?/\.pdf$/i:'','').trim();
  if(button.disabled)return;
  if(!title){
-  $('folderFormMessage').textContent='Enter a folder name.';
+  $('folderFormMessage').textContent=editing?.file?'Enter a PDF name.':'Enter a folder name.';
   field.focus();
   return;
  }
- if(editingFolder?.title===title)return $('folderDialog').close();
+ if(editing?.record.title===title)return $('folderDialog').close();
  const cancel=$('folderForm').querySelector('[data-close]');
  button.disabled=cancel.disabled=field.readOnly=true;
  $('folderFormMessage').textContent='';
  try{
-  if(editingFolder)return await renameFolder(editingFolder,title);
+  if(editing)return await renameRecord(editing,title);
   const folder=await api('/folders',{method:'POST',body:{id:newFolderId,title,project:$('folderProject').value}});
   location.assign((embeddedProject?catalogProjectPath:'')+folderPath(folder.id)+'?upload=1');
  }catch(error){$('folderFormMessage').textContent=error.message;}
@@ -5160,7 +5223,7 @@ async function runBatch(){
   try{
    const request={signal:AbortSignal.timeout(15000)};
    // Publishing a PDF advances the folder version needed by Rename.
-   if(folder&&!embeddedProject)refreshCatalog(await api('/bootstrap',request));
+   if(folder)refreshCatalog(await api('/bootstrap',request));
    else{
     docs=await api('/documents',request);
     renderCatalog();
