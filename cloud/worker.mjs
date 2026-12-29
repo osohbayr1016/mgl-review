@@ -6,7 +6,7 @@ import * as review from './review.mjs';
 import { completePDFUpload, startPDFUpload, uploadPDFPart } from './pdf-uploads.mjs';
 import { deliverNotice } from './erp-notices.mjs';
 import { preparedPage, savePreparedPage } from './prepared-pages.mjs';
-import { createFolder, deleteFolder, folders, moveDocuments, renameFolder } from './folders.mjs';
+import { createFolder, deleteFolder, folders, moveDocuments, renameDocument, renameFolder } from './folders.mjs';
 import { react, readReactions } from './reactions.mjs';
 import { readLayers, writeLayers } from './layers.mjs';
 import { reviewSheet, reviewers, sheetReviews } from './sheet-reviews.mjs';
@@ -38,6 +38,7 @@ async function serve(request, env, url, ctx) {
       db.prepare('SELECT id FROM shared_markups LIMIT 0').all(),
       db.prepare('SELECT fd.doc FROM review_folders f JOIN folder_documents fd ON fd.folder=f.id LIMIT 0').all(),
       db.prepare('SELECT folder,version FROM folder_renames LIMIT 0').all(),
+      db.prepare('SELECT doc,version FROM document_renames LIMIT 0').all(),
       db.prepare('SELECT doc,folder FROM catalog_locations LIMIT 0').all(),
       db.prepare('SELECT doc FROM batch_document_uploads LIMIT 0').all(),
       db.prepare('SELECT revision FROM review_reactions LIMIT 0').all(),
@@ -86,7 +87,9 @@ async function serve(request, env, url, ctx) {
     const upload = method === 'POST' && ['/api/folders', '/api/pdf-uploads'].includes(path);
     const multipart = (method === 'PUT' && /^\/api\/pdf-uploads\/[a-f0-9]{32}\/parts\/\d+$/.test(path)) ||
       (method === 'POST' && /^\/api\/pdf-uploads\/[a-f0-9]{32}\/complete$/.test(path));
-    require(catalog || upload || multipart, 403, 'Open the full Review workspace for this action');
+    const organize = (method === 'POST' && path === '/api/documents/move') ||
+      (method === 'PATCH' && /^\/api\/(?:folders|documents)\/[a-f0-9]{32}$/.test(path));
+    require(catalog || upload || multipart || organize, 403, 'Open the full Review workspace for this action');
     if (path === '/api/bootstrap') query.delete('open');
   }
   if (read && path === '/api/revit/MglReviewBridge.zip') {
@@ -171,6 +174,9 @@ async function serve(request, env, url, ctx) {
   }
   if (method === 'PATCH' && idPattern.test(id ?? '') && path === `/api/folders/${id}`) {
     result = await renameFolder(db, id, actor, await readJson(request));
+  }
+  if (method === 'PATCH' && idPattern.test(id ?? '') && path === `/api/documents/${id}`) {
+    result = await renameDocument(db, id, actor, await readJson(request));
   }
   if (method === 'DELETE' && idPattern.test(id ?? '') && path === `/api/${group}/${id}`) {
     if (group === 'documents') result = await review.deleteDocument(db, id, actor, await readJson(request));

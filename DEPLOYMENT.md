@@ -429,3 +429,9 @@ Keep the Pages Worker and the viewer together. The scoped files are _worker.js, 
 ## Removing a published mark — 2026-12-18
 
 Ship _worker.js, index.html, static/workspace.js and static/workspace.css together. Retain the existing schema, bindings, Team Worker and ERP. Run the task browser test on the candidate and on live viewer assets with synthetic requests. Verify the member who assigned a task, the reviewer and the recipient, cancellation, stale selection refusal, a primary mark on another sheet and explicit whole-task withdrawal. Use the packaged Worker locally for all deletion tests. Refresh open tabs.
+
+## PDF list columns and row menu — 2026-12-29
+
+Apply the additive Review D1 migration 0022_document_renames.sql before the Pages release. Give it the next free number if 0022 is taken. The health check and the PDF list read the new table. Ship _worker.js, index.html, static/catalog-actions.mjs, static/workspace.js and static/workspace.css together. Keep the table and trigger on rollback. No ERP or Team Worker change is needed.
+
+From cloud, run node embed-catalog-smoke.mjs PATH_TO_DIST for the ERP tab and node catalog-move-smoke.mjs PATH_TO_DIST for the full workspace, plus pdf-drop-smoke.mjs and pdf-versions-smoke.mjs. Set PLAYWRIGHT_BROWSER_CHANNEL=chrome where Edge is unavailable.

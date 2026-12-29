@@ -6,6 +6,7 @@ import worker from './worker.mjs';
 import { digest } from './http.mjs';
 import { deliverNotice, retryNotices } from './erp-notices.mjs';
 import { erpTasks, uploadInput, uploadStatements } from './review.mjs';
+import { publishedBatchUpload } from './upload-keys.mjs';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
@@ -13,7 +14,7 @@ function fixture() {
     '0005_native_raster_pages.sql', '0006_prepared_pdf_pages.sql', '0007_deleted_markups.sql', '0008_review_folders.sql',
     '0009_batch_document_uploads.sql', '0010_review_layers.sql', '0011_catalog_deletions.sql', '0012_issue_revit.sql',
     '0013_reactions.sql', '0014_shared_markups.sql', '0015_sheet_reviews.sql', '0016_sheet_names.sql', '0017_correction_numbers.sql',
-    '0018_comment_mentions.sql', '0019_catalog_moves.sql', '0020_folder_renames.sql', '0021_comment_changes.sql']) {
+    '0018_comment_mentions.sql', '0019_catalog_moves.sql', '0020_folder_renames.sql', '0021_comment_changes.sql', '0022_document_renames.sql']) {
     sqlite.exec(readFileSync(new URL(`./migrations/${name}`, import.meta.url), 'utf8'));
   }
   sqlite.exec("INSERT INTO accounts VALUES('reviewer','Pilot','reviewer','unused',9999999999)");
@@ -439,7 +440,8 @@ test('only the current project reviewer who owns a folder can rename it, preserv
   assert.equal((await rename('Stale',version)).status,409);
   assert.equal((await remove(version)).status,409);
   const after = await list(peer);
-  assert.deepEqual(after.folders,[{id,title:'Roof plans',owner:'mgl:8',erp_project:'mgl:9',version:version+1}]);
+  assert.deepEqual(after.folders,[{id,title:'Roof plans',owner:'mgl:8',owner_name:'ERP administrator',erp_project:'mgl:9',
+    created:'today',modified:'today',version:version+1}]);
   assert.deepEqual(after.documents,before.documents);
   assert.equal(sqlite.prepare('SELECT upload_key FROM folder_documents WHERE folder=?').get(id).upload_key,'receipt');
   assert.equal((await remove(version+1)).status,200);
@@ -549,7 +551,7 @@ test('new uploads share with the whole permitted ERP directory without a member 
   assert.deepEqual((await list(engineer)).documents, []);
 });
 
-test('embedded ERP connection is bound to one project and only permits catalog and uploads', async t => {
+test('embedded ERP connection is bound to one project and only permits catalog, uploads and filing', async t => {
   const { sqlite, request, env, setChallenge, removeProject } = fixture();
   t.after(() => sqlite.close());
   const verifier = 'e'.repeat(64);
@@ -581,21 +583,80 @@ test('embedded ERP connection is bound to one project and only permits catalog a
   assert.equal(scoped.workspace, undefined);
   assert.equal((await request('/api/revisions/' + 'a'.repeat(32) + '/original', { headers })).status, 403);
   assert.equal((await request('/api/notifications', { headers })).status, 403);
-  assert.equal((await request('/api/documents/move', { method:'POST',headers,body:'{}' })).status, 403);
   assert.equal((await request('/api/bootstrap', { headers:{ Authorization:'Bearer 19.' + token.split('.')[1] } })).status, 401);
   assert.equal((await request('/api/bootstrap', { headers:{ Cookie:'__Host-mgl_review=' + token.split('.')[1] } })).status, 401);
   const folder = project => request('/api/folders', { method:'POST', headers,
     body:JSON.stringify({ id:'c'.repeat(32),title:'Embed folder',project }) });
   assert.equal((await folder('mgl:19')).status, 403);
   assert.equal((await folder('mgl:9')).status, 200);
-  assert.equal((await request('/api/folders/'+'c'.repeat(32),{method:'PATCH',headers,
-    body:JSON.stringify({title:'Rename',version:0})})).status,403);
+  const change = (path, method, body) => request(path, { method, headers, body:JSON.stringify(body) });
+  const drawing = 'd'.repeat(32), foreign = 'f'.repeat(32), shared = 'b'.repeat(32), target = 'c'.repeat(32), other = 'e'.repeat(32);
+  sqlite.exec(`INSERT INTO documents VALUES('${drawing}','Plan','mgl:5'),('${foreign}','Other project','mgl:5'),('${shared}','Shared','reviewer');
+    INSERT INTO document_projects VALUES('${drawing}','mgl:9'),('${foreign}','mgl:19'),('${shared}','mgl:9');
+    INSERT INTO members VALUES('${drawing}','mgl:5'),('${foreign}','mgl:5'),('${shared}','mgl:5');
+    INSERT INTO review_folders VALUES('${other}','Colleague folder','reviewer','mgl:9','2026-12-09');`);
+  assert.equal((await change('/api/folders/' + target, 'PATCH', { title:'Renamed',version:0 })).status, 200);
+  assert.equal((await change('/api/folders/' + other, 'PATCH', { title:'Taken',version:0 })).status, 409);
+  assert.equal((await change('/api/documents/' + drawing, 'PATCH', { title:'Renamed plan',version:0 })).status, 200);
+  assert.equal((await change('/api/documents/' + shared, 'PATCH', { title:'Taken',version:0 })).status, 409);
+  assert.equal((await change('/api/documents/' + foreign, 'PATCH', { title:'Taken',version:0 })).status, 409);
+  const file = (id, version, folder) => change('/api/documents/move', 'POST', { folder, documents:[{ id,version,from:null }] });
+  assert.equal((await file(foreign, 0, null)).status, 400);
+  assert.equal((await file(foreign, 0, target)).status, 409);
+  assert.equal((await file(drawing, 1, other)).status, 409);
+  const filed = await file(drawing, 1, target);
+  assert.equal(filed.status, 200);
+  assert.equal((await filed.json()).documents.find(item => item.id === drawing).folder_id, target);
+  assert.equal((await change('/api/folders/' + target, 'DELETE', { version:2 })).status, 403);
+  assert.equal((await change('/api/documents/' + drawing, 'DELETE', { version:2 })).status, 403);
   const upload = query => request('/api/pdf-uploads?' + query, { method:'POST', headers,
     body:JSON.stringify({ id:'8'.repeat(32), bytes:101, pages:1, fileKey:'9'.repeat(64) }) });
   assert.equal((await upload('doc=allow')).status, 403);
   assert.equal((await upload('title=Sheet&project=mgl:19')).status, 403);
   removeProject();
   assert.equal((await request('/api/documents', { headers })).status, 403);
+});
+
+test('the PDF list names people, dates and sizes, and renames keep history and upload receipts', async t => {
+  const { sqlite, env, request, signInEngineer, signInAdmin } = fixture();
+  t.after(() => sqlite.close());
+  const engineer = await signInEngineer(), admin = await signInAdmin();
+  const write = { 'X-MGL-Review':'1','Content-Type':'application/json' };
+  const doc = 'a'.repeat(32), folder = 'b'.repeat(32), first = 'c'.repeat(32), second = 'd'.repeat(32), key = 'e'.repeat(32);
+  sqlite.exec(`INSERT INTO documents VALUES('${doc}','Plan','mgl:8');
+    INSERT INTO document_projects VALUES('${doc}','mgl:9');
+    INSERT INTO members VALUES('${doc}','mgl:8'),('${doc}','mgl:6');
+    INSERT INTO assets VALUES('one','mgl:8',1000,1,'2026-12-09T01:00:00.000Z'),('two','mgl:6',4823450,1,'2026-12-11T01:00:00.000Z');
+    INSERT INTO revisions VALUES('${first}','${doc}','mgl:8','one','hash',2,'2026-12-09T01:00:00.000Z'),
+      ('${second}','${doc}','mgl:6','two','hash',3,'2026-12-11T01:00:00.000Z');
+    INSERT INTO review_folders VALUES('${folder}','Issue','mgl:8','mgl:9','2026-12-08T01:00:00.000Z');
+    INSERT INTO folder_documents VALUES('${doc}','${folder}','${key}');`);
+  const list = async () => (await request('/api/bootstrap', { headers:admin })).json();
+  const before = await list(), [drawing] = before.documents;
+  assert.deepEqual([drawing.owner_name, drawing.uploader, drawing.modified, drawing.bytes, drawing.pages, drawing.revision],
+    ['ERP administrator', 'Old engineer name', '2026-12-11T01:00:00.000Z', 4823450, 3, second]);
+  assert.deepEqual([before.folders[0].owner_name, before.folders[0].modified], ['ERP administrator', '2026-12-08T01:00:00.000Z']);
+  const rename = (headers, title, version) => request('/api/documents/' + doc, { method:'PATCH',
+    headers:{ ...write, ...headers }, body:JSON.stringify({ title,version }) });
+  assert.equal((await rename(engineer, 'Taken', drawing.version)).status, 403);
+  for (const title of ['', '  ', 'x'.repeat(241)]) assert.equal((await rename(admin, title, drawing.version)).status, 400);
+  assert.equal((await rename(admin, 'Plan', drawing.version)).status, 409);
+  const saved = await rename(admin, '  Давхрын план  ', drawing.version);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { id:doc,title:'Давхрын план',version:drawing.version + 1 });
+  assert.equal((await rename(admin, 'Stale', drawing.version)).status, 409);
+  const [renamed] = (await list()).documents;
+  assert.deepEqual([renamed.title, renamed.version, renamed.revision], ['Давхрын план', drawing.version + 1, second]);
+  assert.equal((await rename(admin, 'План 2', renamed.version)).status, 200);
+  assert.deepEqual(sqlite.prepare('SELECT old_title,title,actor FROM document_renames ORDER BY version').all().map(row => ({ ...row })),
+    [{ old_title:'Plan',title:'Давхрын план',actor:'mgl:8' },{ old_title:'Давхрын план',title:'План 2',actor:'mgl:8' }]);
+  const receipt = title => publishedBatchUpload(env.DB.withSession(), { id:'mgl:8',projects:{ 'mgl:9':[] } },
+    { folder,entry:key,title,project:'mgl:9' }, 2, 1000);
+  assert.equal((await receipt('Plan')).document, doc);
+  await assert.rejects(receipt('План 2'), /Upload selection changed/);
+  env.FILES.get = async () => ({ body:'pdf',httpEtag:'"one"' });
+  const file = await request(`/api/revisions/${second}/original`, { headers:engineer });
+  assert.equal(file.headers.get('Content-Disposition'), "attachment; filename*=UTF-8''" + encodeURIComponent('План 2.pdf'));
 });
 
 test('only embedded project pages can be framed and the standalone project survives sign-in', async t => {
